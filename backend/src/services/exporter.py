@@ -1,0 +1,115 @@
+import os
+import gspread
+from google.oauth2.service_account import Credentials
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy import select
+from src.models.report import Report, ExportLog
+from src.models.workbook import Workbook
+from src.models.group import TelegramGroup
+from src.models.template import ReportTemplate, TemplateField
+
+class GoogleSheetsExporter:
+    def __init__(self, db: AsyncSession):
+        self.db = db
+        self.creds_file = os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE", "credentials.json")
+        self.scopes = [
+            "https://www.googleapis.com/auth/spreadsheets",
+            "https://www.googleapis.com/auth/drive"
+        ]
+
+    def _get_client(self):
+        if not os.path.exists(self.creds_file):
+            raise FileNotFoundError(f"Google service account credentials file not found at {self.creds_file}")
+        creds = Credentials.from_service_account_file(self.creds_file, scopes=self.scopes)
+        return gspread.authorize(creds)
+
+    async def sync_report_to_sheet(self, report_id: str) -> bool:
+        # Fetch report with relations
+        report_stmt = select(Report).where(Report.id == report_id)
+        report_res = await self.db.execute(report_stmt)
+        report = report_res.scalar_one_or_none()
+
+        if not report:
+            return False
+
+        # Fetch Workbook configuration for group
+        wb_stmt = select(Workbook).where(Workbook.group_id == report.group_id)
+        wb_res = await self.db.execute(wb_stmt)
+        workbook_cfg = wb_res.scalar_one_or_none()
+
+        if not workbook_cfg:
+            return False
+
+        # Fetch Template Fields for dynamic headers
+        tpl_stmt = select(TemplateField).where(TemplateField.template_id == report.template_id)
+        tpl_res = await self.db.execute(tpl_stmt)
+        template_fields = tpl_res.scalars().all()
+
+        try:
+            client = self._get_client()
+            sh = client.open_by_key(workbook_cfg.spreadsheet_id)
+            worksheet = sh.worksheet(workbook_cfg.sheet_name)
+
+            # Dynamic Header Reconciliation (Row 1)
+            header_row = worksheet.row_values(1)
+            expected_headers = ["Report UUID", "Report Date", "Employee ID"] + [f.field_key for f in template_fields]
+
+            if not header_row or header_row[0] != "Report UUID":
+                # Initialize headers if empty or missing
+                worksheet.update('A1', [expected_headers])
+                header_row = expected_headers
+            else:
+                # Check for new fields added by admin and auto-append them to header row
+                updated = False
+                for eh in expected_headers:
+                    if eh not in header_row:
+                        header_row.append(eh)
+                        updated = True
+                if updated:
+                    worksheet.update('A1', [header_row])
+
+            # Construct row data dynamically based on header order
+            report_data = report.data or {}
+            row_values_map = {
+                "Report UUID": str(report.id),
+                "Report Date": str(report.report_date),
+                "Employee ID": str(report.employee_id)
+            }
+            for k, v in report_data.items():
+                row_values_map[k] = v
+
+            row_to_insert = [row_values_map.get(h, "") for h in header_row]
+
+            # Check if Report UUID already exists in sheet for idempotent upsert
+            cell = worksheet.find(str(report.id))
+            if cell:
+                # Update existing row
+                worksheet.update(f"A{cell.row}", [row_to_insert])
+            else:
+                # Append new row
+                worksheet.append_row(row_to_insert, value_input_option="USER_ENTERED")
+
+            # Update report status
+            report.status = "EXPORTED"
+
+            # Log success
+            export_log = ExportLog(
+                report_id=report.id,
+                spreadsheet_id=workbook_cfg.spreadsheet_id,
+                status="SUCCESS"
+            )
+            self.db.add(export_log)
+            await self.db.commit()
+            return True
+
+        except Exception as e:
+            # Log failure
+            export_log = ExportLog(
+                report_id=report.id,
+                spreadsheet_id=workbook_cfg.spreadsheet_id,
+                status="FAILED",
+                error_details=str(e)
+            )
+            self.db.add(export_log)
+            await self.db.commit()
+            return False

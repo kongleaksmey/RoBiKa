@@ -1,9 +1,10 @@
 # RoBiKa — Developer Setup Guide
 
-Welcome to the RoBiKa project! Follow this step-by-step guide to set up your local development environment using the latest stable technology stack (Python 3.12+, PostgreSQL 17, and decoupled Frontend/Backend).
+Welcome to the RoBiKa project! Follow this step-by-step guide to set up your local development environment using Python 3.12+, **`uv`**, PostgreSQL 17, and decoupled Frontend/Backend.
 
 ## 1. Prerequisites
 * **Python 3.12+** installed on your machine.
+* **`uv`** (Astral's fast Python package installer and resolver). Install via: `pip install uv` or `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`
 * **Node.js 20+ & npm** (for the React Frontend).
 * **Docker & Docker Compose** installed and running.
 * A **Telegram Bot Token** (obtained via [@BotFather](https://t.me/botfather)).
@@ -11,15 +12,7 @@ Welcome to the RoBiKa project! Follow this step-by-step guide to set up your loc
 
 ---
 
-## 2. Repository Structure & Setup
-Navigate to your local project directory:
-```bash
-cd "C:\Users\U-ser\OneDrive - Cambodia Academy of Digital Technology\me\y3\t1\de\pj"
-```
-
----
-
-## 3. Environment Variables (`.env`)
+## 2. Environment Variables (`.env`)
 Create a `.env` file in the root directory:
 ```env
 # Application
@@ -39,7 +32,7 @@ GOOGLE_SERVICE_ACCOUNT_FILE=path/to/service_account.json
 
 ---
 
-## 4. Running Infrastructure with Docker Compose
+## 3. Running Infrastructure with Docker Compose
 Start PostgreSQL 17 using Docker Compose:
 ```bash
 docker-compose up -d
@@ -47,31 +40,30 @@ docker-compose up -d
 
 ---
 
-## 5. Backend Setup (Python 3.12+)
-Navigate to `backend/`, create a virtual environment, and install dependencies:
+## 4. Backend Setup (Python 3.12+ & `uv`)
+Navigate to `backend/` and install dependencies using `uv`:
 ```bash
 cd backend
-python -m venv venv
+uv venv
 # On Windows PowerShell:
-.\venv\Scripts\Activate.ps1
+.\.venv\Scripts\Activate.ps1
 
-pip install --upgrade pip
-pip install -e .
+uv pip install -e .
 ```
 
 Run database migrations:
 ```bash
-alembic upgrade head
+uv run alembic upgrade head
 ```
 
 Start the FastAPI development server:
 ```bash
-uvicorn src.main:app --reload --host 0.0.0.0 --port 8000
+uv run uvicorn src.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
 ---
 
-## 6. Frontend Setup (React + Vite + Tailwind CSS)
+## 5. Frontend Setup (React + Vite + Tailwind CSS)
 In a separate terminal, navigate to `frontend/`:
 ```bash
 cd frontend
