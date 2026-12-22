@@ -4,18 +4,31 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
 from pydantic import BaseModel
 from typing import Optional
+from telegram import Update
 from src.database import get_db
 from src.schemas.report import ReportSubmissionSchema
 from src.services.validator import ValidationEngine
 from src.services.exporter import GoogleSheetsExporter
 from src.models.report import Report, ReportChangeLog
 from src.models.employee import Employee
+from src.bot.main_bot import create_bot_application
 
 app = FastAPI(
     title="RoBiKa Backend API",
     description="Automated Telegram Employee Reporting & Data Pipeline",
     version="1.0.0"
 )
+
+# Initialize Telegram Bot Application
+telegram_app = create_bot_application()
+
+@app.on_event("startup")
+async def startup_event():
+    await telegram_app.initialize()
+
+@app.on_event("shutdown")
+async def shutdown_event():
+    await telegram_app.shutdown()
 
 class SheetChangeSchema(BaseModel):
     report_uuid: str
@@ -29,14 +42,18 @@ async def root():
     return {"system": "RoBiKa API", "status": "active", "version": "1.0.0"}
 
 @app.post("/api/v1/webhook/telegram")
-async def telegram_webhook(
-    request: Request,
-    x_telegram_bot_api_secret_token: Optional[str] = Header(None),
-    db: AsyncSession = Depends(get_db)
-):
-    payload = await request.json()
-    # Process incoming message/update from Telegram
-    return {"status": "received"}
+async def telegram_webhook(request: Request):
+    """
+    Receives incoming webhook updates from Telegram and feeds them into python-telegram-bot.
+    """
+    try:
+        data = await request.json()
+        update = Update.de_json(data, telegram_app.bot)
+        await telegram_app.process_update(update)
+        return {"status": "ok"}
+    except Exception as e:
+        print(f"Error processing webhook update: {e}")
+        return {"status": "error", "detail": str(e)}
 
 @app.post("/api/v1/sheets/changes")
 async def receive_sheet_change(
@@ -44,7 +61,6 @@ async def receive_sheet_change(
     x_webhook_secret: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
-    # 1. Find report by UUID
     report_stmt = select(Report).where(Report.id == payload.report_uuid)
     report_res = await db.execute(report_stmt)
     report = report_res.scalar_one_or_none()
@@ -52,7 +68,6 @@ async def receive_sheet_change(
     if not report:
         raise HTTPException(status_code=404, detail="Report not found by UUID")
 
-    # 2. Check protected fields
     protected_fields = ["report_date", "employee_id", "status", "id"]
     if payload.field_name in protected_fields:
         change_log = ReportChangeLog(
@@ -68,7 +83,6 @@ async def receive_sheet_change(
         await db.commit()
         raise HTTPException(status_code=403, detail=f"Field '{payload.field_name}' is protected against direct edits.")
 
-    # 3. Update JSONB data payload
     current_data = dict(report.data or {})
     if payload.field_name in current_data:
         current_data[payload.field_name] = payload.new_value
