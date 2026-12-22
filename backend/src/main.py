@@ -1,3 +1,4 @@
+import os
 from fastapi import FastAPI, Depends, HTTPException, Header, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -33,11 +34,8 @@ async def telegram_webhook(
     x_telegram_bot_api_secret_token: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
-    # Optional secret token verification
     payload = await request.json()
-
     # Process incoming message/update from Telegram
-    # In a full deployment, this passes updates to python-telegram-bot application
     return {"status": "received"}
 
 @app.post("/api/v1/sheets/changes")
@@ -46,10 +44,7 @@ async def receive_sheet_change(
     x_webhook_secret: Optional[str] = Header(None),
     db: AsyncSession = Depends(get_db)
 ):
-    # 1. Authenticate webhook secret
-    # if x_webhook_secret != os.getenv("WEBHOOK_SECRET"): raise HTTPException(401)
-
-    # 2. Find report by UUID
+    # 1. Find report by UUID
     report_stmt = select(Report).where(Report.id == payload.report_uuid)
     report_res = await db.execute(report_stmt)
     report = report_res.scalar_one_or_none()
@@ -57,10 +52,9 @@ async def receive_sheet_change(
     if not report:
         raise HTTPException(status_code=404, detail="Report not found by UUID")
 
-    # 3. Check protected fields
+    # 2. Check protected fields
     protected_fields = ["report_date", "employee_id", "status", "id"]
     if payload.field_name in protected_fields:
-        # Log rejected change
         change_log = ReportChangeLog(
             report_uuid=report.id,
             field_name=payload.field_name,
@@ -74,13 +68,12 @@ async def receive_sheet_change(
         await db.commit()
         raise HTTPException(status_code=403, detail=f"Field '{payload.field_name}' is protected against direct edits.")
 
-    # 4. Update JSONB data payload
+    # 3. Update JSONB data payload
     current_data = dict(report.data or {})
     if payload.field_name in current_data:
         current_data[payload.field_name] = payload.new_value
         report.data = current_data
 
-        # 5. Record successful change log
         change_log = ReportChangeLog(
             report_uuid=report.id,
             field_name=payload.field_name,
@@ -95,3 +88,8 @@ async def receive_sheet_change(
         return {"status": "success", "message": "Database updated successfully from Google Sheets edit."}
     else:
         raise HTTPException(status_code=400, detail=f"Field '{payload.field_name}' does not exist in report payload.")
+
+if __name__ == "__main__":
+    import uvicorn
+    port = int(os.getenv("PORT", 8000))
+    uvicorn.run("src.main:app", host="0.0.0.0", port=port, reload=True)
