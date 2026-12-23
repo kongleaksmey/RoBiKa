@@ -8,7 +8,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from alembic import context
 
 # Import RoBiKa models & Base
-from src.database import Base
+from src.database import Base, DATABASE_URL
 from src.models import *
 
 # this is the Alembic Config object, which provides
@@ -47,14 +47,9 @@ async def run_async_migrations() -> None:
     """In this scenario we need to create an AsyncEngine
     and associate a connection with the context.
     """
-    import os
-    from dotenv import load_dotenv
-    load_dotenv()
-    db_url = os.getenv("DATABASE_URL", config.get_main_option("sqlalchemy.url"))
-
     # Create a config section dict with the overridden URL
     section = dict(config.get_section("alembic", {}))
-    section["sqlalchemy.url"] = db_url
+    section["sqlalchemy.url"] = DATABASE_URL
 
     connectable = async_engine_from_config(
         section,
