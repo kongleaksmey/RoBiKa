@@ -1,25 +1,27 @@
 import React, { useState } from 'react';
-import { Plus, Trash2, Layers, Check, RefreshCw } from 'lucide-react';
+import { Plus, Trash2, Layers, Check, RefreshCw, GripVertical } from 'lucide-react';
 
 export default function TemplateManager() {
   const [fields, setFields] = useState([
-    { key: 'sales', label: 'Sales ($)', type: 'decimal', required: true },
-    { key: 'customers', label: 'Customers Count', type: 'integer', required: true },
-    { key: 'expenses', label: 'Expenses ($)', type: 'decimal', required: true },
-    { key: 'problems', label: 'Problems / Notes', type: 'text', required: false },
+    { key: 'sales', label: 'Sales ($)', type: 'DECIMAL', required: true },
+    { key: 'customers', label: 'Customers Count', type: 'INTEGER', required: true },
+    { key: 'expenses', label: 'Expenses ($)', type: 'DECIMAL', required: true },
+    { key: 'problems', label: 'Problems / Notes', type: 'TEXT', required: false },
   ]);
 
   const [newKey, setNewKey] = useState('');
   const [newLabel, setNewLabel] = useState('');
   const [newType, setNewType] = useState('decimal');
+  const [isRequired, setIsRequired] = useState(true);
   const [synced, setSynced] = useState(false);
 
   const addField = (e) => {
     e.preventDefault();
     if (!newKey || !newLabel) return;
-    setFields([...fields, { key: newKey.toLowerCase().trim(), label: newLabel, type: newType, required: true }]);
+    setFields([...fields, { key: newKey.toLowerCase().trim(), label: newLabel, type: newType.toUpperCase(), required: isRequired }]);
     setNewKey('');
     setNewLabel('');
+    setIsRequired(true);
     setSynced(false);
   };
 
@@ -35,89 +37,121 @@ export default function TemplateManager() {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center bg-slate-800 p-6 rounded-xl border border-slate-700 shadow-lg">
+      {/* Compact Page Header */}
+      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center bg-[#111827] border border-[rgba(148,163,184,0.14)] p-5 rounded-xl shadow-sm gap-4">
         <div>
-          <h2 className="text-xl font-bold text-white flex items-center space-x-2">
-            <Layers className="w-5 h-5 text-blue-400" />
-            <span>Dynamic Report Template Manager</span>
-          </h2>
-          <p className="text-slate-400 text-sm mt-1">
+          <div className="flex items-center space-x-2.5">
+            <h2 className="text-base font-bold text-white flex items-center space-x-2">
+              <Layers className="w-4 h-4 text-blue-400" />
+              <span>Dynamic Report Template Manager</span>
+            </h2>
+            <span className="text-[10px] bg-blue-500/10 text-blue-400 px-2 py-0.5 rounded border border-blue-500/20 font-mono font-semibold">v1</span>
+          </div>
+          <p className="text-slate-400 text-xs mt-1">
             Configure custom reporting columns. Adding new fields automatically triggers Google Sheets header reconciliation.
           </p>
         </div>
         <button
           onClick={handleSyncSchema}
-          className="btn-primary flex items-center space-x-2 bg-blue-600 hover:bg-blue-500 shadow-lg shadow-blue-500/20"
+          className="whitespace-nowrap px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg transition-all shadow-sm flex items-center space-x-1.5"
         >
-          {synced ? <Check className="w-4 h-4 text-green-300" /> : <RefreshCw className="w-4 h-4" />}
+          {synced ? <Check className="w-3.5 h-3.5 text-green-300" /> : <RefreshCw className="w-3.5 h-3.5" />}
           <span>{synced ? 'Synced to Google Sheets!' : 'Sync Sheet Headers'}</span>
         </button>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Current Fields List */}
-        <div className="lg:col-span-2 card">
-          <h3 className="text-lg font-semibold text-white mb-4">Active Template Fields (v1)</h3>
-          <div className="space-y-3">
+      {/* 2-Column Workbench Layout */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left Column: Active Template Fields Table (7 Cols) */}
+        <div className="lg:col-span-7 bg-[#111827] border border-[rgba(148,163,184,0.14)] rounded-xl p-5 shadow-sm space-y-4">
+          <div className="flex justify-between items-center border-b border-slate-800 pb-3">
+            <h3 className="text-xs font-bold text-white uppercase tracking-wider">Active Template Fields</h3>
+            <span className="text-xs text-slate-400 font-mono">{fields.length} columns defined</span>
+          </div>
+
+          <div className="space-y-2.5">
             {fields.map((f, i) => (
-              <div key={i} className="flex items-center justify-between p-4 bg-slate-900/60 rounded-xl border border-slate-700">
-                <div>
-                  <div className="font-semibold text-white">{f.label} <span className="text-xs text-slate-400 font-mono">({f.key})</span></div>
-                  <div className="text-xs text-blue-400 mt-1 uppercase font-semibold tracking-wider">Type: {f.type} {f.required && '• Required'}</div>
+              <div key={i} className="flex items-center justify-between p-3 bg-slate-900/60 rounded-lg border border-slate-800 hover:border-slate-700 transition-colors">
+                <div className="flex items-center space-x-3">
+                  <GripVertical className="w-4 h-4 text-slate-600 cursor-grab" />
+                  <div>
+                    <div className="font-semibold text-white text-xs">{f.label}</div>
+                    <code className="text-[11px] text-blue-400 font-mono">{f.key}</code>
+                  </div>
                 </div>
-                <button
-                  onClick={() => removeField(i)}
-                  className="p-2 text-slate-400 hover:text-red-400 hover:bg-red-500/10 rounded-lg transition-colors"
-                >
-                  <Trash2 className="w-4 h-4" />
-                </button>
+                <div className="flex items-center space-x-2.5">
+                  <span className="text-[10px] bg-slate-800 text-slate-300 px-2 py-0.5 rounded border border-slate-700 font-semibold uppercase">
+                    {f.type}
+                  </span>
+                  <span className={`text-[10px] px-2 py-0.5 rounded font-semibold ${f.required ? 'bg-purple-500/10 text-purple-400 border border-purple-500/20' : 'bg-slate-800 text-slate-400'}`}>
+                    {f.required ? 'Required' : 'Optional'}
+                  </span>
+                  <button
+                    onClick={() => removeField(i)}
+                    className="p-1.5 text-slate-500 hover:text-red-400 hover:bg-red-500/10 rounded-md transition-colors"
+                    title="Remove field"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
               </div>
             ))}
           </div>
         </div>
 
-        {/* Add New Field Form */}
-        <div className="card">
-          <h3 className="text-lg font-semibold text-white mb-4">Add Custom Field</h3>
-          <form onSubmit={addField} className="space-y-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">Field Label</label>
-              <input
-                type="text"
-                placeholder="e.g. Inventory Count"
-                value={newLabel}
-                onChange={(e) => setNewLabel(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">Field Key (snake_case)</label>
-              <input
-                type="text"
-                placeholder="e.g. inventory_count"
-                value={newKey}
-                onChange={(e) => setNewKey(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500 font-mono"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-300 mb-1">Data Type</label>
-              <select
-                value={newType}
-                onChange={(e) => setNewType(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-sm focus:outline-none focus:border-blue-500"
-              >
-                <option value="decimal">Decimal (Currency)</option>
-                <option value="integer">Integer (Whole number)</option>
-                <option value="text">Text / Notes</option>
-                <option value="date">Date</option>
-              </select>
-            </div>
-            <button type="submit" className="w-full btn-primary flex items-center justify-center space-x-2 mt-2">
-              <Plus className="w-4 h-4" />
-              <span>Add Field to Template</span>
-            </button>
-          </form>
+        {/* Right Column: Sticky "Add Custom Field" Card (5 Cols) */}
+        <div className="lg:col-span-5">
+          <div className="bg-[#111827] border border-[rgba(148,163,184,0.14)] rounded-xl p-5 shadow-sm sticky top-20 space-y-4">
+            <h3 className="text-xs font-bold text-white uppercase tracking-wider border-b border-slate-800 pb-3">Add Custom Field</h3>
+            <form onSubmit={addField} className="space-y-3.5">
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Field Label</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Inventory Count"
+                  value={newLabel}
+                  onChange={(e) => setNewLabel(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-blue-500"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Field Key (snake_case)</label>
+                <input
+                  type="text"
+                  placeholder="e.g. inventory_count"
+                  value={newKey}
+                  onChange={(e) => setNewKey(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-blue-500 font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-medium text-slate-300 mb-1">Data Type</label>
+                <select
+                  value={newType}
+                  onChange={(e) => setNewType(e.target.value)}
+                  className="w-full bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs focus:outline-none focus:border-blue-500"
+                >
+                  <option value="decimal">Decimal (Currency)</option>
+                  <option value="integer">Integer (Whole number)</option>
+                  <option value="text">Text / Notes</option>
+                  <option value="date">Date</option>
+                </select>
+              </div>
+              <div className="flex items-center justify-between pt-1">
+                <span className="text-xs font-medium text-slate-300">Required field</span>
+                <input
+                  type="checkbox"
+                  checked={isRequired}
+                  onChange={(e) => setIsRequired(e.target.checked)}
+                  className="w-4 h-4 rounded bg-slate-900 border-slate-700 text-blue-600 focus:ring-blue-500"
+                />
+              </div>
+              <button type="submit" className="w-full py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg transition-all shadow-sm flex items-center justify-center space-x-1.5 mt-2">
+                <Plus className="w-3.5 h-3.5" />
+                <span>Add Field to Template</span>
+              </button>
+            </form>
+          </div>
         </div>
       </div>
     </div>
