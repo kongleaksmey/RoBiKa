@@ -10,7 +10,7 @@ import logo from './components/RoBiKa_Logo.jpg';
 export default function App() {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [apiStatus, setApiStatus] = useState('online');
-  const [backendUrl, setBackendUrl] = useState('https://robika.up.railway.app');
+  const [backendUrl, setBackendUrl] = useState(import.meta.env.VITE_API_URL || 'https://robika.up.railway.app');
   const [copiedWebhook, setCopiedWebhook] = useState(false);
   const [copiedCommands, setCopiedCommands] = useState(false);
 
@@ -78,7 +78,7 @@ export default function App() {
 
         {activeTab === 'dashboard' && (
           <div className="space-y-6">
-            <KPIGrid />
+            <KPIGrid backendUrl={backendUrl} />
 
             {/* 2-Column Inspector Grid */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -154,8 +154,8 @@ export default function App() {
           </div>
         )}
 
-        {activeTab === 'templates' && <TemplateManager />}
-        {activeTab === 'audit' && <AuditLogView />}
+        {activeTab === 'templates' && <TemplateManager backendUrl={backendUrl} />}
+        {activeTab === 'audit' && <AuditLogView backendUrl={backendUrl} />}
       </main>
 
       {/* Mobile Bottom Navigation (Always Stuck to Bottom) */}

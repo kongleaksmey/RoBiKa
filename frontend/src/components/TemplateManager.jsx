@@ -1,19 +1,31 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Plus, Trash2, Layers, Check, RefreshCw, GripVertical } from 'lucide-react';
 
-export default function TemplateManager() {
-  const [fields, setFields] = useState([
-    { key: 'sales', label: 'Sales ($)', type: 'DECIMAL', required: true },
-    { key: 'customers', label: 'Customers Count', type: 'INTEGER', required: true },
-    { key: 'expenses', label: 'Expenses ($)', type: 'DECIMAL', required: true },
-    { key: 'problems', label: 'Problems / Notes', type: 'TEXT', required: false },
-  ]);
+export default function TemplateManager({ backendUrl }) {
+  const [fields, setFields] = useState([]);
+  const [chatId, setChatId] = useState(import.meta.env.VITE_TELEGRAM_CHAT_ID || '');
 
   const [newKey, setNewKey] = useState('');
   const [newLabel, setNewLabel] = useState('');
   const [newType, setNewType] = useState('decimal');
   const [isRequired, setIsRequired] = useState(true);
   const [synced, setSynced] = useState(false);
+
+  useEffect(() => {
+    if (!chatId) return;
+    fetch(`${backendUrl}/api/v1/groups/${chatId}/template`)
+      .then((response) => response.ok ? response.json() : null)
+      .then((template) => {
+        if (!template) return;
+        setFields((template.fields || []).map((field) => ({
+          key: field.field_key,
+          label: field.field_label,
+          type: (field.data_type || 'text').toUpperCase(),
+          required: field.is_required,
+        })));
+      })
+      .catch(() => {});
+  }, [backendUrl, chatId]);
 
   const addField = (e) => {
     e.preventDefault();
@@ -30,9 +42,28 @@ export default function TemplateManager() {
     setSynced(false);
   };
 
-  const handleSyncSchema = () => {
-    setSynced(true);
-    setTimeout(() => setSynced(false), 3000);
+  const handleSyncSchema = async () => {
+    if (!chatId) return;
+    const response = await fetch(`${backendUrl}/api/v1/groups/${chatId}/template`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(import.meta.env.VITE_ADMIN_API_KEY ? { 'X-Admin-Key': import.meta.env.VITE_ADMIN_API_KEY } : {}),
+      },
+      body: JSON.stringify({
+        name: 'Daily Report',
+        fields: fields.map((field) => ({
+          field_key: field.key,
+          field_label: field.label,
+          data_type: field.type.toLowerCase(),
+          is_required: field.required,
+        })),
+      }),
+    });
+    if (response.ok) {
+      setSynced(true);
+      setTimeout(() => setSynced(false), 3000);
+    }
   };
 
   return (
@@ -51,6 +82,13 @@ export default function TemplateManager() {
             Configure custom reporting columns. Adding new fields automatically triggers Google Sheets header reconciliation.
           </p>
         </div>
+        <div className="flex items-center gap-2">
+          <input
+            value={chatId}
+            onChange={(event) => setChatId(event.target.value)}
+            placeholder="Telegram chat ID"
+            className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs"
+          />
         <button
           onClick={handleSyncSchema}
           className="whitespace-nowrap px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg transition-all shadow-sm flex items-center space-x-1.5"
@@ -58,6 +96,7 @@ export default function TemplateManager() {
           {synced ? <Check className="w-3.5 h-3.5 text-green-300" /> : <RefreshCw className="w-3.5 h-3.5" />}
           <span>{synced ? 'Synced to Google Sheets!' : 'Sync Sheet Headers'}</span>
         </button>
+        </div>
       </div>
 
       {/* 2-Column Workbench Layout */}

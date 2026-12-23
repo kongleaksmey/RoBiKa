@@ -123,19 +123,4 @@ class ValidationEngine:
                                 error_message=f"Invalid ISO date format for {f_def.field_label}."
                             )
 
-        # Tier 3: Business Rule Validation (Duplicate report check)
-        dup_stmt = select(Report).where(
-            Report.employee_id == employee.id,
-            Report.report_date == payload.report_date
-        )
-        dup_res = await self.db.execute(dup_stmt)
-        existing_report = dup_res.scalar_one_or_none()
-
-        if existing_report:
-            return ReportValidationResult(
-                is_valid=False,
-                error_code="E006",
-                error_message="Duplicate report detected for this employee on the same date. Use /update to modify."
-            )
-
         return ReportValidationResult(is_valid=True)

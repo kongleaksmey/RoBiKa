@@ -1,9 +1,10 @@
 import os
 from fastapi import FastAPI, Depends, HTTPException, Header, Request, status
+from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from pydantic import BaseModel
-from typing import Optional
+from pydantic import BaseModel, Field
+from typing import Optional, List
 from telegram import Update
 from src.database import get_db
 from src.schemas.report import ReportSubmissionSchema
@@ -11,12 +12,26 @@ from src.services.validator import ValidationEngine
 from src.services.exporter import GoogleSheetsExporter
 from src.models.report import Report, ReportChangeLog
 from src.models.employee import Employee
+from src.models.group import TelegramGroup
+from src.models.template import ReportTemplate, TemplateField
 from src.bot.main_bot import create_bot_application
 
 app = FastAPI(
     title="RoBiKa Backend API",
     description="Automated Telegram Employee Reporting & Data Pipeline",
     version="1.0.0"
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[
+        origin.strip()
+        for origin in os.getenv("CORS_ORIGINS", "https://robika.vercel.app,http://localhost:3000").split(",")
+        if origin.strip()
+    ],
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
 )
 
 # Initialize Telegram Bot Application
@@ -36,6 +51,125 @@ class SheetChangeSchema(BaseModel):
     old_value: Optional[str] = None
     new_value: Optional[str] = None
     edited_by: Optional[str] = "Admin"
+
+class TemplateFieldSchema(BaseModel):
+    field_key: str
+    field_label: str
+    data_type: str
+    is_required: bool = True
+
+class GroupTemplateSchema(BaseModel):
+    name: str = "Daily Report"
+    fields: List[TemplateFieldSchema] = Field(default_factory=list)
+
+
+def require_admin_key(x_admin_key: Optional[str] = Header(None)):
+    configured_key = os.getenv("ADMIN_API_KEY")
+    if configured_key and x_admin_key != configured_key:
+        raise HTTPException(status_code=403, detail="Admin API key required")
+
+
+@app.get("/api/v1/reports")
+async def list_reports(db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(Report).order_by(Report.created_at.desc()).limit(100))
+    reports = result.scalars().all()
+    output = []
+    for report in reports:
+        employee_result = await db.execute(select(Employee).where(Employee.id == report.employee_id))
+        employee = employee_result.scalar_one_or_none()
+        output.append({
+            "id": str(report.id),
+            "report_date": report.report_date.isoformat(),
+            "data": report.data,
+            "status": report.status,
+            "created_at": report.created_at.isoformat() if report.created_at else None,
+            "employee": employee.full_name if employee else None,
+        })
+    return output
+
+
+@app.get("/api/v1/dashboard")
+async def dashboard(db: AsyncSession = Depends(get_db)):
+    reports_result = await db.execute(select(Report))
+    reports = reports_result.scalars().all()
+    exported = sum(report.status == "EXPORTED" for report in reports)
+    return {
+        "total_reports": len(reports),
+        "exported_reports": exported,
+        "pending_reports": len(reports) - exported,
+    }
+
+
+@app.get("/api/v1/groups/{chat_id}/template")
+async def get_group_template(chat_id: int, db: AsyncSession = Depends(get_db)):
+    group_result = await db.execute(select(TelegramGroup).where(TelegramGroup.chat_id == chat_id))
+    group = group_result.scalar_one_or_none()
+    if not group:
+        raise HTTPException(status_code=404, detail="Telegram group not found")
+    template_result = await db.execute(
+        select(ReportTemplate).where(ReportTemplate.group_id == group.id, ReportTemplate.is_active == True).order_by(ReportTemplate.created_at.desc())
+    )
+    template = template_result.scalars().first()
+    if not template:
+        return {"name": "Daily Report", "fields": []}
+    fields_result = await db.execute(select(TemplateField).where(TemplateField.template_id == template.id))
+    fields = fields_result.scalars().all()
+    return {
+        "name": template.name,
+        "fields": [
+            {
+                "field_key": field.field_key,
+                "field_label": field.field_label,
+                "data_type": field.data_type,
+                "is_required": field.is_required,
+            }
+            for field in fields
+        ],
+    }
+
+
+@app.put("/api/v1/groups/{chat_id}/template")
+async def put_group_template(
+    chat_id: int,
+    payload: GroupTemplateSchema,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin_key),
+):
+    group_result = await db.execute(select(TelegramGroup).where(TelegramGroup.chat_id == chat_id))
+    group = group_result.scalar_one_or_none()
+    if not group:
+        raise HTTPException(status_code=404, detail="Telegram group not found")
+
+    template_result = await db.execute(
+        select(ReportTemplate).where(ReportTemplate.group_id == group.id, ReportTemplate.is_active == True)
+    )
+    template = template_result.scalars().first()
+    if not template:
+        template = ReportTemplate(company_id=group.company_id, group_id=group.id, name=payload.name)
+        db.add(template)
+        await db.flush()
+    else:
+        template.name = payload.name
+        existing_result = await db.execute(select(TemplateField).where(TemplateField.template_id == template.id))
+        for field in existing_result.scalars().all():
+            await db.delete(field)
+        await db.flush()
+
+    seen = set()
+    for field in payload.fields:
+        key = field.field_key.strip().lower().replace(" ", "_")
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        db.add(TemplateField(
+            template_id=template.id,
+            field_key=key,
+            field_label=field.field_label,
+            data_type=field.data_type.lower(),
+            is_required=field.is_required,
+        ))
+    await db.commit()
+    return await get_group_template(chat_id, db)
 
 @app.get("/")
 async def root():

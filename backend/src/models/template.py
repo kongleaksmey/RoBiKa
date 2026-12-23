@@ -9,12 +9,14 @@ class ReportTemplate(Base):
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()"))
     company_id = Column(UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False)
+    group_id = Column(UUID(as_uuid=True), ForeignKey("telegram_groups.id", ondelete="CASCADE"), nullable=True)
     name = Column(String(100), nullable=False)
     version = Column(Integer, server_default=text("1"))
     is_active = Column(Boolean, server_default=text("TRUE"))
     created_at = Column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"))
 
     company = relationship("Company", back_populates="templates")
+    group = relationship("TelegramGroup", back_populates="templates")
     fields = relationship("TemplateField", back_populates="template", cascade="all, delete-orphan")
     reports = relationship("Report", back_populates="template", cascade="all, delete-orphan")
 

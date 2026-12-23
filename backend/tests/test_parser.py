@@ -29,4 +29,4 @@ def test_parse_report_text_requires_identifier():
 
 def test_parse_report_text_requires_fields():
     with pytest.raises(ValueError, match="E002"):
-        parse_report_text("REPORT\nDate: 2026-12-23")
+        parse_report_text("REPORT\nSales: 250")

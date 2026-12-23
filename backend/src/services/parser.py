@@ -23,24 +23,24 @@ def parse_report_text(message_text: str):
         key, value = line.split(":", 1)
         fields[key.strip().lower()] = value.strip()
 
-    required_fields = ["date", "sales", "customers", "expenses", "problems"]
-    missing = [f for f in required_fields if not fields.get(f)]
-
-    if missing:
-        raise ValueError(f"E002: Missing required fields: {', '.join(missing)}")
+    if not fields.get("date"):
+        raise ValueError("E002: Missing required field: date")
 
     try:
         report_date = date.fromisoformat(fields["date"])
-        sales = Decimal(fields["sales"])
-        customers = int(fields["customers"])
-        expenses = Decimal(fields["expenses"])
-    except (ValueError, InvalidOperation):
-        raise ValueError("E003: Invalid data type or numeric format in Date, Sales, Customers, or Expenses.")
+    except ValueError:
+        raise ValueError("E003: Invalid ISO date format.")
 
-    return {
-        "report_date": report_date,
-        "sales": float(sales),
-        "customers": customers,
-        "expenses": float(expenses),
-        "problems": fields["problems"]
-    }
+    result = {"report_date": report_date}
+    for key, value in fields.items():
+        if key == "date":
+            continue
+        normalized_key = "_".join(key.lower().split())
+        try:
+            if "." in value:
+                result[normalized_key] = float(Decimal(value))
+            else:
+                result[normalized_key] = int(value)
+        except (ValueError, InvalidOperation):
+            result[normalized_key] = value
+    return result

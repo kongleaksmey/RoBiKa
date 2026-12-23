@@ -1,12 +1,26 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { FileSpreadsheet, CheckCircle, XCircle } from 'lucide-react';
 
-export default function AuditLogView() {
-  const logs = [
-    { id: '1', uuid: 'abc-101...', field: 'sales', old: '200.00', new: '250.00', user: 'admin@sme.com', status: 'SUCCESS', time: '10:15 AM' },
-    { id: '2', uuid: 'abc-102...', field: 'report_date', old: '2026-12-22', new: '2026-12-23', user: 'admin@sme.com', status: 'REJECTED', time: '09:42 AM' },
-    { id: '3', uuid: 'abc-105...', field: 'expenses', old: '30.00', new: '40.00', user: 'manager@sme.com', status: 'SUCCESS', time: 'Yesterday' },
-  ];
+export default function AuditLogView({ backendUrl }) {
+  const [reports, setReports] = useState([]);
+
+  useEffect(() => {
+    fetch(`${backendUrl}/api/v1/reports`)
+      .then((response) => response.ok ? response.json() : [])
+      .then(setReports)
+      .catch(() => setReports([]));
+  }, [backendUrl]);
+
+  const logs = reports.map((report) => ({
+    id: report.id,
+    uuid: report.id,
+    field: Object.keys(report.data || {}).join(', ') || '—',
+    old: '—',
+    new: JSON.stringify(report.data || {}),
+    user: report.employee || '—',
+    status: report.status,
+    time: report.created_at || '—',
+  }));
 
   return (
     <div className="bg-[#111827] border border-[rgba(148,163,184,0.14)] rounded-xl p-6 shadow-sm space-y-6">

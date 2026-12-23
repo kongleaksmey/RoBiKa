@@ -1,12 +1,21 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { MessageSquare, CheckCircle2, AlertTriangle, Send } from 'lucide-react';
 
-export default function KPIGrid() {
+export default function KPIGrid({ backendUrl }) {
+  const [summary, setSummary] = useState(null);
+
+  useEffect(() => {
+    fetch(`${backendUrl}/api/v1/dashboard`)
+      .then((response) => response.ok ? response.json() : null)
+      .then(setSummary)
+      .catch(() => setSummary(null));
+  }, [backendUrl]);
+
   const stats = [
-    { label: 'Messages Received', value: '42', change: '+12% today', icon: MessageSquare, color: 'text-blue-400', bg: 'bg-blue-500/10' },
-    { label: 'Valid Reports', value: '36', change: '85.7% compliance', icon: CheckCircle2, color: 'text-green-400', bg: 'bg-green-500/10' },
-    { label: 'Validation Errors', value: '4', change: 'Resolved via bot prompt', icon: AlertTriangle, color: 'text-amber-400', bg: 'bg-amber-500/10' },
-    { label: 'Pending / Exported', value: '36 / 36', change: 'Google Sheets Live Sync', icon: Send, color: 'text-purple-400', bg: 'bg-purple-500/10' },
+    { label: 'Messages Received', value: summary ? summary.total_reports : '—', change: 'Stored reports', icon: MessageSquare, color: 'text-blue-400', bg: 'bg-blue-500/10' },
+    { label: 'Valid Reports', value: summary ? summary.total_reports : '—', change: 'Database records', icon: CheckCircle2, color: 'text-green-400', bg: 'bg-green-500/10' },
+    { label: 'Validation Errors', value: '—', change: 'Validation queue', icon: AlertTriangle, color: 'text-amber-400', bg: 'bg-amber-500/10' },
+    { label: 'Pending / Exported', value: summary ? `${summary.pending_reports} / ${summary.exported_reports}` : '—', change: 'Google Sheets sync', icon: Send, color: 'text-purple-400', bg: 'bg-purple-500/10' },
   ];
 
   return (

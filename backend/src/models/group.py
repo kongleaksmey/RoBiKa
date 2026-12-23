@@ -15,6 +15,7 @@ class TelegramGroup(Base):
     created_at = Column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"))
 
     company = relationship("Company", back_populates="groups")
+    templates = relationship("ReportTemplate", back_populates="group")
     employees = relationship("Employee", back_populates="group", cascade="all, delete-orphan")
     workbook = relationship("Workbook", back_populates="group", uselist=False, cascade="all, delete-orphan")
     reports = relationship("Report", back_populates="group", cascade="all, delete-orphan")

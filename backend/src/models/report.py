@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Column, String, Integer, Date, DateTime, ForeignKey, text, UniqueConstraint
+from sqlalchemy import Column, String, Integer, Date, DateTime, ForeignKey, text
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 from src.database import Base
@@ -16,10 +16,6 @@ class Report(Base):
     status = Column(String(50), nullable=False, server_default=text("'PENDING'"))
     created_at = Column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"))
     updated_at = Column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"), onupdate=text("CURRENT_TIMESTAMP"))
-
-    __table_args__ = (
-        UniqueConstraint('employee_id', 'report_date', name='unique_employee_daily_report'),
-    )
 
     group = relationship("TelegramGroup", back_populates="reports")
     employee = relationship("Employee", back_populates="reports")
