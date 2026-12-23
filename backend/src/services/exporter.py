@@ -23,6 +23,39 @@ class GoogleSheetsExporter:
         creds = Credentials.from_service_account_file(self.creds_file, scopes=self.scopes)
         return gspread.authorize(creds)
 
+    async def sync_template_headers(self, group_id) -> bool:
+        workbook_stmt = select(Workbook).where(Workbook.group_id == group_id)
+        workbook_result = await self.db.execute(workbook_stmt)
+        workbook = workbook_result.scalar_one_or_none()
+        if not workbook:
+            return False
+
+        template_stmt = select(ReportTemplate).where(
+            ReportTemplate.group_id == group_id,
+            ReportTemplate.is_active == True,
+        )
+        template_result = await self.db.execute(template_stmt)
+        template = template_result.scalars().first()
+        if not template:
+            return False
+
+        fields_stmt = select(TemplateField).where(TemplateField.template_id == template.id)
+        fields_result = await self.db.execute(fields_stmt)
+        fields = fields_result.scalars().all()
+
+        try:
+            client = self._get_client()
+            spreadsheet = client.open_by_key(workbook.spreadsheet_id)
+            worksheet = spreadsheet.worksheet(workbook.sheet_name)
+            headers = ["Report UUID", "Report Date", "Employee ID"] + [
+                field.field_key for field in fields
+            ]
+            worksheet.update("A1", [headers])
+            return True
+        except Exception as e:
+            print(f"Error syncing template headers: {e}")
+            return False
+
     async def sync_report_to_sheet(self, report_id: str) -> bool:
         # Fetch report with relations
         report_stmt = select(Report).where(Report.id == report_id)

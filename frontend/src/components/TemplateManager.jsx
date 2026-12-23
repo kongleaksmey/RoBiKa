@@ -12,6 +12,7 @@ export default function TemplateManager({ backendUrl }) {
   const [newType, setNewType] = useState('decimal');
   const [isRequired, setIsRequired] = useState(true);
   const [synced, setSynced] = useState(false);
+  const [statusMessage, setStatusMessage] = useState('');
 
   useEffect(() => {
     fetch(`${backendUrl}/api/v1/groups`)
@@ -51,9 +52,10 @@ export default function TemplateManager({ backendUrl }) {
     });
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
-      alert(body.detail || 'Could not create spreadsheet.');
+      setStatusMessage(body.detail || 'Could not create spreadsheet.');
       return;
     }
+    setStatusMessage('');
     const created = await response.json();
     setSheet((current) => ({ ...(current || {}), spreadsheet_id: created.spreadsheet_id, sheet_url: created.sheet_url }));
   };
@@ -92,8 +94,17 @@ export default function TemplateManager({ backendUrl }) {
       }),
     });
     if (response.ok) {
+      const result = await response.json().catch(() => ({}));
+      if (result.sheet_header_sync === false) {
+        setStatusMessage('Template saved, but Google Sheet headers could not be synced. Check the attached workbook and Railway Google credentials.');
+        return;
+      }
+      setStatusMessage('');
       setSynced(true);
       setTimeout(() => setSynced(false), 3000);
+    } else {
+      const body = await response.json().catch(() => ({}));
+      setStatusMessage(body.detail || 'Could not save template or sync headers.');
     }
   };
 
@@ -153,6 +164,12 @@ export default function TemplateManager({ backendUrl }) {
               Create attached spreadsheet
             </button>
           )}
+        </div>
+      )}
+
+      {statusMessage && (
+        <div className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-xs text-red-300">
+          {statusMessage}
         </div>
       )}
 

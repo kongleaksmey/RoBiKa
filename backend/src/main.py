@@ -90,6 +90,28 @@ async def list_reports(db: AsyncSession = Depends(get_db)):
     return output
 
 
+@app.get("/api/v1/change-logs")
+async def list_change_logs(db: AsyncSession = Depends(get_db)):
+    result = await db.execute(
+        select(ReportChangeLog).order_by(ReportChangeLog.created_at.desc()).limit(100)
+    )
+    logs = result.scalars().all()
+    return [
+        {
+            "id": str(log.id),
+            "report_uuid": str(log.report_uuid),
+            "field_name": log.field_name,
+            "old_value": log.old_value,
+            "new_value": log.new_value,
+            "edited_by": log.edited_by,
+            "source": log.source,
+            "status": log.status,
+            "created_at": log.created_at.isoformat() if log.created_at else None,
+        }
+        for log in logs
+    ]
+
+
 @app.get("/api/v1/dashboard")
 async def dashboard(db: AsyncSession = Depends(get_db)):
     reports_result = await db.execute(select(Report))
@@ -233,7 +255,11 @@ async def put_group_template(
             is_required=field.is_required,
         ))
     await db.commit()
-    return await get_group_template(chat_id, db)
+    exporter = GoogleSheetsExporter(db)
+    sheet_header_sync = await exporter.sync_template_headers(group.id)
+    template = await get_group_template(chat_id, db)
+    template["sheet_header_sync"] = sheet_header_sync
+    return template
 
 @app.get("/")
 async def root():

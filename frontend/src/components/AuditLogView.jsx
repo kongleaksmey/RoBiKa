@@ -2,25 +2,23 @@ import React, { useEffect, useState } from 'react';
 import { FileSpreadsheet, CheckCircle, XCircle } from 'lucide-react';
 
 export default function AuditLogView({ backendUrl }) {
-  const [reports, setReports] = useState([]);
+  const [logs, setLogs] = useState([]);
 
   useEffect(() => {
-    fetch(`${backendUrl}/api/v1/reports`)
+    fetch(`${backendUrl}/api/v1/change-logs`)
       .then((response) => response.ok ? response.json() : [])
-      .then(setReports)
-      .catch(() => setReports([]));
+      .then((items) => setLogs(items.map((log) => ({
+        id: log.id,
+        uuid: log.report_uuid,
+        field: log.field_name,
+        old: log.old_value ?? '—',
+        new: log.new_value ?? '—',
+        user: log.edited_by || '—',
+        status: log.status,
+        time: log.created_at || '—',
+      }))))
+      .catch(() => setLogs([]));
   }, [backendUrl]);
-
-  const logs = reports.map((report) => ({
-    id: report.id,
-    uuid: report.id,
-    field: Object.keys(report.data || {}).join(', ') || '—',
-    old: '—',
-    new: JSON.stringify(report.data || {}),
-    user: report.employee || '—',
-    status: report.status,
-    time: report.created_at || '—',
-  }));
 
   return (
     <div className="bg-[#111827] border border-[rgba(148,163,184,0.14)] rounded-xl p-6 shadow-sm space-y-6">
