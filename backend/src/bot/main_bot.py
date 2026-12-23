@@ -1,4 +1,5 @@
 import os
+from datetime import date
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 from src.services.parser import parse_report_text
@@ -48,7 +49,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             wb = wb_res.scalar_one_or_none()
             sheet_url = f"https://docs.google.com/spreadsheets/d/{wb.spreadsheet_id}/edit" if wb else "https://docs.google.com/spreadsheets"
 
-        webapp_url = os.getenv("MINI_APP_URL", "https://robika.vercel.app")
+        webapp_url = os.getenv("MINI_APP_URL", "https://robika.up.railway.app")
         keyboard = [
             [InlineKeyboardButton("📊 Open Group Google Sheet", url=sheet_url)],
             [InlineKeyboardButton("🚀 Open Super Admin Mini App", web_app=WebAppInfo(url=webapp_url))]
@@ -113,13 +114,12 @@ async def today_status_command(update: Update, context: ContextTypes.DEFAULT_TYP
                 await db.commit()
                 await db.refresh(emp)
 
-            # Check today's report
-            from datetime import date
-            rep_stmt = select(Report).where(Report.employee_id == emp.id, Report.report_date == date.today())
+            today = date.today()
+            rep_stmt = select(Report).where(Report.employee_id == emp.id, Report.report_date == today)
             rep_res = await db.execute(rep_stmt)
             rep = rep_res.scalar_one_or_none()
 
-            status_text = f"✅ Submitted for today ({date.today()})." if rep else "⚠️ Not submitted yet today."
+            status_text = f"✅ Submitted for today ({today})." if rep else "⚠️ Not submitted yet today."
             await update.message.reply_text(f"🔍 Employee `{emp.full_name}`\nStatus: {status_text}")
     except Exception as e:
         print(f"Error in today_status_command: {e}")
@@ -133,7 +133,6 @@ async def update_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def delete_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
-    from datetime import date
     today = date.today()
 
     try:
@@ -174,6 +173,11 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
     async with AsyncSessionLocal() as db:
         try:
             parsed_data = parse_report_text(message_text)
+
+            # Robustly ensure report_date is a datetime.date object
+            report_date_val = parsed_data["report_date"]
+            if isinstance(report_date_val, str):
+                report_date_val = date.fromisoformat(report_date_val)
 
             group_stmt = select(TelegramGroup).where(TelegramGroup.chat_id == chat_id)
             group_res = await db.execute(group_stmt)
@@ -223,7 +227,7 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
             submission = ReportSubmissionSchema(
                 chat_id=chat_id,
                 telegram_user_id=user_id,
-                report_date=parsed_data["report_date"],
+                report_date=report_date_val,
                 data={
                     "sales": parsed_data["sales"],
                     "customers": parsed_data["customers"],
@@ -232,13 +236,12 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
                 }
             )
 
-            # Check if report already exists for today to support upsert / update
-            existing_rep_stmt = select(Report).where(Report.employee_id == employee.id, Report.report_date == parsed_data["report_date"])
+            # Check if report already exists for today using robust date object
+            existing_rep_stmt = select(Report).where(Report.employee_id == employee.id, Report.report_date == report_date_val)
             existing_rep_res = await db.execute(existing_rep_stmt)
             existing_report = existing_rep_res.scalar_one_or_none()
 
             if existing_report:
-                # Update existing report (Upsert)
                 existing_report.data = submission.data
                 existing_report.status = "STORED"
                 await db.commit()
@@ -250,6 +253,10 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
                 val_result = await validator.validate_submission(submission)
 
                 if not val_result.is_valid:
+                    if val_result.error_code == "E006":
+                        await update.message.reply_text(f"⚠️ **Duplicate Report:** You have already submitted a report for {report_date_val}.")
+                        return
+
                     await update.message.reply_text(
                         f"❌ **RoBiKa Report Validation Failed**\n\n"
                         f"Issue detected (`{val_result.error_code}`):\n"
@@ -262,7 +269,7 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
                     group_id=group.id,
                     employee_id=employee.id,
                     template_id=template.id,
-                    report_date=parsed_data["report_date"],
+                    report_date=report_date_val,
                     data=submission.data,
                     status="STORED"
                 )
@@ -279,7 +286,7 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
             await update.message.reply_text(
                 f"✅ **{action_title}**\n"
                 f"──────────────────\n"
-                f"📅 Date: {parsed_data['report_date']}\n"
+                f"📅 Date: {report_date_val}\n"
                 f"👤 Employee: {employee.full_name}\n"
                 f"💰 Sales: ${parsed_data['sales']}\n"
                 f"👥 Customers: {parsed_data['customers']}\n"
