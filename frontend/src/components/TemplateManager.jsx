@@ -3,7 +3,9 @@ import { Plus, Trash2, Layers, Check, RefreshCw, GripVertical } from 'lucide-rea
 
 export default function TemplateManager({ backendUrl }) {
   const [fields, setFields] = useState([]);
-  const [chatId, setChatId] = useState(import.meta.env.VITE_TELEGRAM_CHAT_ID || '');
+  const [groups, setGroups] = useState([]);
+  const [chatId, setChatId] = useState('');
+  const [sheet, setSheet] = useState(null);
 
   const [newKey, setNewKey] = useState('');
   const [newLabel, setNewLabel] = useState('');
@@ -12,6 +14,19 @@ export default function TemplateManager({ backendUrl }) {
   const [synced, setSynced] = useState(false);
 
   useEffect(() => {
+    fetch(`${backendUrl}/api/v1/groups`)
+      .then((response) => response.ok ? response.json() : [])
+      .then((items) => {
+        setGroups(items);
+        if (items.length && !chatId) setChatId(String(items[0].chat_id));
+      })
+      .catch(() => setGroups([]));
+  }, [backendUrl]);
+
+  useEffect(() => {
+    if (!chatId) return;
+    const selected = groups.find((group) => String(group.chat_id) === String(chatId));
+    setSheet(selected || null);
     if (!chatId) return;
     fetch(`${backendUrl}/api/v1/groups/${chatId}/template`)
       .then((response) => response.ok ? response.json() : null)
@@ -25,7 +40,23 @@ export default function TemplateManager({ backendUrl }) {
         })));
       })
       .catch(() => {});
-  }, [backendUrl, chatId]);
+  }, [backendUrl, chatId, groups]);
+
+  const ensureSheet = async () => {
+    const response = await fetch(`${backendUrl}/api/v1/groups/${chatId}/ensure-sheet`, {
+      method: 'POST',
+      headers: {
+        ...(import.meta.env.VITE_ADMIN_API_KEY ? { 'X-Admin-Key': import.meta.env.VITE_ADMIN_API_KEY } : {}),
+      },
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      alert(body.detail || 'Could not create spreadsheet.');
+      return;
+    }
+    const created = await response.json();
+    setSheet((current) => ({ ...(current || {}), spreadsheet_id: created.spreadsheet_id, sheet_url: created.sheet_url }));
+  };
 
   const addField = (e) => {
     e.preventDefault();
@@ -82,13 +113,19 @@ export default function TemplateManager({ backendUrl }) {
             Configure custom reporting columns. Adding new fields automatically triggers Google Sheets header reconciliation.
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <input
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <select
             value={chatId}
             onChange={(event) => setChatId(event.target.value)}
-            placeholder="Telegram chat ID"
-            className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs"
-          />
+            className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs min-w-52"
+          >
+            {!groups.length && <option value="">No added groups found</option>}
+            {groups.map((group) => (
+              <option key={group.chat_id} value={group.chat_id}>
+                {group.group_name} ({group.chat_id})
+              </option>
+            ))}
+          </select>
         <button
           onClick={handleSyncSchema}
           className="whitespace-nowrap px-4 py-2 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold rounded-lg transition-all shadow-sm flex items-center space-x-1.5"
@@ -98,6 +135,26 @@ export default function TemplateManager({ backendUrl }) {
         </button>
         </div>
       </div>
+
+      {chatId && (
+        <div className="bg-[#111827] border border-[rgba(148,163,184,0.14)] p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <div className="text-xs font-semibold text-white">Google Sheet</div>
+            <div className="text-[11px] text-slate-400 mt-1">
+              {sheet?.sheet_url ? 'Attached to this group.' : 'No spreadsheet attached yet.'}
+            </div>
+          </div>
+          {sheet?.sheet_url ? (
+            <a href={sheet.sheet_url} target="_blank" rel="noreferrer" className="px-3 py-2 bg-slate-800 hover:bg-slate-700 text-xs text-blue-300 rounded-lg">
+              Open group spreadsheet
+            </a>
+          ) : (
+            <button onClick={ensureSheet} className="px-3 py-2 bg-blue-600 hover:bg-blue-500 text-xs text-white rounded-lg">
+              Create attached spreadsheet
+            </button>
+          )}
+        </div>
+      )}
 
       {/* 2-Column Workbench Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">

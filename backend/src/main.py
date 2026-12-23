@@ -1,4 +1,5 @@
 import os
+import asyncio
 from fastapi import FastAPI, Depends, HTTPException, Header, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -14,7 +15,8 @@ from src.models.report import Report, ReportChangeLog
 from src.models.employee import Employee
 from src.models.group import TelegramGroup
 from src.models.template import ReportTemplate, TemplateField
-from src.bot.main_bot import create_bot_application
+from src.models.workbook import Workbook
+from src.bot.main_bot import create_bot_application, create_group_spreadsheet
 
 app = FastAPI(
     title="RoBiKa Backend API",
@@ -97,6 +99,68 @@ async def dashboard(db: AsyncSession = Depends(get_db)):
         "total_reports": len(reports),
         "exported_reports": exported,
         "pending_reports": len(reports) - exported,
+    }
+
+
+@app.get("/api/v1/groups")
+async def list_groups(db: AsyncSession = Depends(get_db)):
+    result = await db.execute(select(TelegramGroup).order_by(TelegramGroup.group_name))
+    groups = result.scalars().all()
+    output = []
+    for group in groups:
+        workbook_result = await db.execute(select(Workbook).where(Workbook.group_id == group.id))
+        workbook = workbook_result.scalar_one_or_none()
+        output.append({
+            "chat_id": str(group.chat_id),
+            "group_name": group.group_name,
+            "spreadsheet_id": workbook.spreadsheet_id if workbook else None,
+            "sheet_name": workbook.sheet_name if workbook else None,
+            "sheet_url": (
+                f"https://docs.google.com/spreadsheets/d/{workbook.spreadsheet_id}/edit"
+                if workbook else None
+            ),
+        })
+    return output
+
+
+@app.post("/api/v1/groups/{chat_id}/ensure-sheet")
+async def ensure_group_sheet(
+    chat_id: int,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_admin_key),
+):
+    group_result = await db.execute(select(TelegramGroup).where(TelegramGroup.chat_id == chat_id))
+    group = group_result.scalar_one_or_none()
+    if not group:
+        raise HTTPException(status_code=404, detail="Telegram group not found")
+
+    workbook_result = await db.execute(select(Workbook).where(Workbook.group_id == group.id))
+    workbook = workbook_result.scalar_one_or_none()
+    if workbook:
+        return {
+            "spreadsheet_id": workbook.spreadsheet_id,
+            "sheet_url": f"https://docs.google.com/spreadsheets/d/{workbook.spreadsheet_id}/edit",
+        }
+
+    try:
+        spreadsheet_id = await asyncio.to_thread(
+            create_group_spreadsheet,
+            group.group_name,
+            chat_id,
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not create Google Sheet: {exc}")
+
+    workbook = Workbook(
+        group_id=group.id,
+        spreadsheet_id=spreadsheet_id,
+        sheet_name=os.getenv("GOOGLE_SHEET_NAME", "Sheet1"),
+    )
+    db.add(workbook)
+    await db.commit()
+    return {
+        "spreadsheet_id": spreadsheet_id,
+        "sheet_url": f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit",
     }
 
 
