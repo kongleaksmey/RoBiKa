@@ -1,5 +1,8 @@
 import os
+import asyncio
+import gspread
 from datetime import date as dt_date
+from google.oauth2.service_account import Credentials
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 from src.services.parser import parse_report_text
@@ -14,6 +17,35 @@ from src.services.validator import ValidationEngine
 from src.services.exporter import GoogleSheetsExporter
 from src.schemas.report import ReportSubmissionSchema
 from sqlalchemy import select, delete
+
+
+def create_group_spreadsheet(group_name: str, chat_id: int) -> str:
+    credentials_file = os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE", "credentials.json")
+    if not os.path.exists(credentials_file):
+        raise FileNotFoundError(
+            f"Google service account credentials file not found at {credentials_file}"
+        )
+
+    credentials = Credentials.from_service_account_file(
+        credentials_file,
+        scopes=[
+            "https://www.googleapis.com/auth/spreadsheets",
+            "https://www.googleapis.com/auth/drive",
+        ],
+    )
+    client = gspread.authorize(credentials)
+    spreadsheet = client.create(f"RoBiKa - {group_name} ({chat_id})")
+
+    admin_emails = [
+        email.strip()
+        for email in os.getenv("GOOGLE_SHEET_ADMIN_EMAILS", "").split(",")
+        if email.strip()
+    ]
+    for email in admin_emails:
+        spreadsheet.share(email, perm="writer", notify=True)
+
+    return spreadsheet.id
+
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
@@ -38,16 +70,26 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
                 group = TelegramGroup(company_id=company.id, chat_id=chat_id, group_name=group_name)
                 db.add(group)
-
-                spreadsheet_id = os.getenv("GOOGLE_SPREADSHEET_ID")
-                if spreadsheet_id:
-                    db.add(Workbook(group_id=group.id, spreadsheet_id=spreadsheet_id, sheet_name=os.getenv("GOOGLE_SHEET_NAME", "Sheet1")))
                 await db.commit()
                 await db.refresh(group)
 
             wb_stmt = select(Workbook).where(Workbook.group_id == group.id)
             wb_res = await db.execute(wb_stmt)
             wb = wb_res.scalar_one_or_none()
+            if not wb:
+                spreadsheet_id = await asyncio.to_thread(
+                    create_group_spreadsheet,
+                    group_name,
+                    chat_id,
+                )
+                wb = Workbook(
+                    group_id=group.id,
+                    spreadsheet_id=spreadsheet_id,
+                    sheet_name=os.getenv("GOOGLE_SHEET_NAME", "Sheet1"),
+                )
+                db.add(wb)
+                await db.commit()
+                await db.refresh(wb)
             sheet_url = f"https://docs.google.com/spreadsheets/d/{wb.spreadsheet_id}/edit" if wb else "https://docs.google.com/spreadsheets"
 
         webapp_url = os.getenv("MINI_APP_URL", "https://robika.vercel.app")
