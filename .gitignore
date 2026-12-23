@@ -4,6 +4,8 @@
 *.env
 service_account.json
 credentials.json
+RoBiKa_Proposal.docx
+Baseline.pdf
 
 # Python Virtual Environments & Cache
 __pycache__/
