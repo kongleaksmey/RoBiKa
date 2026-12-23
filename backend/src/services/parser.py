@@ -38,7 +38,7 @@ def parse_report_text(message_text: str):
         raise ValueError("E003: Invalid data type or numeric format in Date, Sales, Customers, or Expenses.")
 
     return {
-        "report_date": report_date.isoformat(),
+        "report_date": report_date(),
         "sales": float(sales),
         "customers": customers,
         "expenses": float(expenses),
