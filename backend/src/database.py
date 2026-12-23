@@ -7,7 +7,7 @@ load_dotenv()
 
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
-    "postgresql+asyncpg://postgres:postgres@localhost:5432/robika_db"
+    "postgresql+asyncpg://postgres:postgres@localhost:5435/robika_db"
 )
 
 # Railway and some cloud providers provide 'postgresql://', but asyncpg requires 'postgresql+asyncpg://'
