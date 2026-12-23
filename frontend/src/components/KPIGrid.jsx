@@ -10,19 +10,21 @@ export default function KPIGrid() {
   ];
 
   return (
-    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 mb-6">
       {stats.map((stat, idx) => {
         const Icon = stat.icon;
         return (
-          <div key={idx} className="card bg-slate-800/80 backdrop-blur border border-slate-700/80 hover:border-slate-600 transition-all">
-            <div className="flex items-center justify-between mb-4">
-              <span className="text-slate-400 text-sm font-medium">{stat.label}</span>
-              <div className={`p-3 rounded-xl ${stat.bg} ${stat.color}`}>
-                <Icon className="w-5 h-5" />
+          <div key={idx} className="bg-[#111827] border border-[rgba(148,163,184,0.14)] rounded-xl p-4 sm:p-5 flex flex-col justify-between hover:border-slate-600 transition-all shadow-sm">
+            <div className="flex items-start justify-between mb-3">
+              <span className="text-[11px] font-semibold tracking-wider text-slate-400 uppercase">{stat.label}</span>
+              <div className={`p-2 rounded-lg ${stat.bg} ${stat.color}`}>
+                <Icon className="w-4 h-4" />
               </div>
             </div>
-            <div className="text-3xl font-bold text-white mb-1">{stat.value}</div>
-            <div className="text-xs text-slate-400 font-medium">{stat.change}</div>
+            <div>
+              <div className="text-2xl sm:text-3xl font-bold text-white tracking-tight tabular-nums mb-1">{stat.value}</div>
+              <div className="text-[11px] font-medium text-slate-400">{stat.change}</div>
+            </div>
           </div>
         );
       })}
