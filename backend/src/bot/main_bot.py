@@ -1,5 +1,5 @@
 import os
-from datetime import date
+from datetime import date as dt_date
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 from src.services.parser import parse_report_text
@@ -114,12 +114,12 @@ async def today_status_command(update: Update, context: ContextTypes.DEFAULT_TYP
                 await db.commit()
                 await db.refresh(emp)
 
-            today = date.today()
-            rep_stmt = select(Report).where(Report.employee_id == emp.id, Report.report_date == today)
+            today_date = dt_date.today()
+            rep_stmt = select(Report).where(Report.employee_id == emp.id, Report.report_date == today_date)
             rep_res = await db.execute(rep_stmt)
             rep = rep_res.scalar_one_or_none()
 
-            status_text = f"✅ Submitted for today ({today})." if rep else "⚠️ Not submitted yet today."
+            status_text = f"✅ Submitted for today ({today_date})." if rep else "⚠️ Not submitted yet today."
             await update.message.reply_text(f"🔍 Employee `{emp.full_name}`\nStatus: {status_text}")
     except Exception as e:
         print(f"Error in today_status_command: {e}")
@@ -133,7 +133,7 @@ async def update_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def delete_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
-    today = date.today()
+    today_date = dt_date.today()
 
     try:
         async with AsyncSessionLocal() as db:
@@ -145,18 +145,18 @@ async def delete_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 await update.message.reply_text("⚠️ You are not registered as an employee.")
                 return
 
-            rep_stmt = select(Report).where(Report.employee_id == emp.id, Report.report_date == today)
+            rep_stmt = select(Report).where(Report.employee_id == emp.id, Report.report_date == today_date)
             rep_res = await db.execute(rep_stmt)
             rep = rep_res.scalar_one_or_none()
 
             if not rep:
-                await update.message.reply_text(f"⚠️ No report found for today ({today}) to delete.")
+                await update.message.reply_text(f"⚠️ No report found for today ({today_date}) to delete.")
                 return
 
             await db.delete(rep)
             await db.commit()
 
-            await update.message.reply_text(f"🗑️ **Report Deleted Successfully**\nYour report for today ({today}) has been removed from RoBiKa.")
+            await update.message.reply_text(f"🗑️ **Report Deleted Successfully**\nYour report for today ({today_date}) has been removed from RoBiKa.")
     except Exception as e:
         print(f"Error in delete_command: {e}")
         await update.message.reply_text(f"❌ Error deleting report: {str(e)}")
@@ -174,10 +174,10 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
         try:
             parsed_data = parse_report_text(message_text)
 
-            # Robustly ensure report_date is a datetime.date object
+            # Robustly ensure report_date is a datetime.date object using dt_date
             report_date_val = parsed_data["report_date"]
             if isinstance(report_date_val, str):
-                report_date_val = date.fromisoformat(report_date_val)
+                report_date_val = dt_date.fromisoformat(report_date_val)
 
             group_stmt = select(TelegramGroup).where(TelegramGroup.chat_id == chat_id)
             group_res = await db.execute(group_stmt)
@@ -236,7 +236,6 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
                 }
             )
 
-            # Check if report already exists for today using robust date object
             existing_rep_stmt = select(Report).where(Report.employee_id == employee.id, Report.report_date == report_date_val)
             existing_rep_res = await db.execute(existing_rep_stmt)
             existing_report = existing_rep_res.scalar_one_or_none()
