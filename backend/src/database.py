@@ -10,6 +10,10 @@ DATABASE_URL = os.getenv(
     "postgresql+asyncpg://postgres:postgres@localhost:5432/robika_db"
 )
 
+# Railway and some cloud providers provide 'postgresql://', but asyncpg requires 'postgresql+asyncpg://'
+if DATABASE_URL and DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+asyncpg://", 1)
+
 engine = create_async_engine(DATABASE_URL, echo=True, future=True)
 
 AsyncSessionLocal = async_sessionmaker(
