@@ -17,6 +17,7 @@ from src.models.group import TelegramGroup
 from src.models.template import ReportTemplate, TemplateField
 from src.models.workbook import Workbook
 from src.bot.main_bot import create_bot_application, create_group_spreadsheet
+from src.auth import require_telegram_admin
 
 app = FastAPI(
     title="RoBiKa Backend API",
@@ -65,10 +66,15 @@ class GroupTemplateSchema(BaseModel):
     fields: List[TemplateFieldSchema] = Field(default_factory=list)
 
 
-def require_admin_key(x_admin_key: Optional[str] = Header(None)):
-    configured_key = os.getenv("ADMIN_API_KEY")
-    if configured_key and x_admin_key != configured_key:
-        raise HTTPException(status_code=403, detail="Admin API key required")
+@app.get("/api/v1/admin/me")
+async def admin_me(admin=Depends(require_telegram_admin)):
+    return {
+        "authenticated": True,
+        "telegram_user_id": admin.get("id"),
+        "legacy_api_key": admin.get("legacy_api_key", False),
+        "first_name": admin.get("first_name"),
+        "username": admin.get("username"),
+    }
 
 
 @app.get("/api/v1/reports")
@@ -149,7 +155,7 @@ async def list_groups(db: AsyncSession = Depends(get_db)):
 async def ensure_group_sheet(
     chat_id: int,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(require_admin_key),
+    _admin=Depends(require_telegram_admin),
 ):
     group_result = await db.execute(select(TelegramGroup).where(TelegramGroup.chat_id == chat_id))
     group = group_result.scalar_one_or_none()
@@ -219,7 +225,7 @@ async def put_group_template(
     chat_id: int,
     payload: GroupTemplateSchema,
     db: AsyncSession = Depends(get_db),
-    _admin=Depends(require_admin_key),
+    _admin=Depends(require_telegram_admin),
 ):
     group_result = await db.execute(select(TelegramGroup).where(TelegramGroup.chat_id == chat_id))
     group = group_result.scalar_one_or_none()

@@ -13,6 +13,24 @@ export default function TemplateManager({ backendUrl }) {
   const [isRequired, setIsRequired] = useState(true);
   const [synced, setSynced] = useState(false);
   const [statusMessage, setStatusMessage] = useState('');
+  const [admin, setAdmin] = useState(null);
+  const [authChecked, setAuthChecked] = useState(false);
+
+  const telegramInitData = window.Telegram?.WebApp?.initData || '';
+
+  useEffect(() => {
+    if (!telegramInitData) {
+      setAuthChecked(true);
+      return;
+    }
+    fetch(`${backendUrl}/api/v1/admin/me`, {
+      headers: { 'X-Telegram-Init-Data': telegramInitData },
+    })
+      .then((response) => response.ok ? response.json() : null)
+      .then((profile) => setAdmin(profile))
+      .catch(() => setAdmin(null))
+      .finally(() => setAuthChecked(true));
+  }, [backendUrl, telegramInitData]);
 
   useEffect(() => {
     fetch(`${backendUrl}/api/v1/groups`)
@@ -47,7 +65,7 @@ export default function TemplateManager({ backendUrl }) {
     const response = await fetch(`${backendUrl}/api/v1/groups/${chatId}/ensure-sheet`, {
       method: 'POST',
       headers: {
-        ...(import.meta.env.VITE_ADMIN_API_KEY ? { 'X-Admin-Key': import.meta.env.VITE_ADMIN_API_KEY } : {}),
+        ...(telegramInitData ? { 'X-Telegram-Init-Data': telegramInitData } : {}),
       },
     });
     if (!response.ok) {
@@ -81,7 +99,7 @@ export default function TemplateManager({ backendUrl }) {
       method: 'PUT',
       headers: {
         'Content-Type': 'application/json',
-        ...(import.meta.env.VITE_ADMIN_API_KEY ? { 'X-Admin-Key': import.meta.env.VITE_ADMIN_API_KEY } : {}),
+        ...(telegramInitData ? { 'X-Telegram-Init-Data': telegramInitData } : {}),
       },
       body: JSON.stringify({
         name: 'Daily Report',
@@ -107,6 +125,22 @@ export default function TemplateManager({ backendUrl }) {
       setStatusMessage(body.detail || 'Could not save template or sync headers.');
     }
   };
+
+  if (!authChecked) {
+    return (
+      <div className="rounded-lg border border-slate-700 bg-slate-900 px-4 py-3 text-xs text-slate-300">
+        Checking Telegram admin login…
+      </div>
+    );
+  }
+
+  if (!telegramInitData || !admin) {
+    return (
+      <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
+        Open this Mini App from an approved Telegram bot account to manage groups and templates.
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
