@@ -5,7 +5,11 @@ import os
 import time
 from urllib.parse import parse_qsl
 
-from fastapi import Header, HTTPException, Request
+from fastapi import Depends, Header, HTTPException, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from src.database import get_db
+from src.models.admin import MiniAppAdmin
 
 
 def telegram_admin_ids() -> set[int]:
@@ -59,25 +63,36 @@ def validate_telegram_init_data(init_data: str) -> dict:
     return user
 
 
-def require_telegram_admin(
+async def require_telegram_admin(
     request: Request,
     x_telegram_init_data: str | None = Header(default=None, alias="X-Telegram-Init-Data"),
+    db: AsyncSession = Depends(get_db),
 ):
     if x_telegram_init_data:
         user = validate_telegram_init_data(x_telegram_init_data)
-        allowed_ids = telegram_admin_ids()
-        if not allowed_ids:
-            raise HTTPException(
-                status_code=403,
-                detail="No Telegram admin IDs configured",
+        telegram_user_id = int(user["id"])
+        result = await db.execute(
+            select(MiniAppAdmin).where(MiniAppAdmin.telegram_user_id == telegram_user_id)
+        )
+        admin = result.scalar_one_or_none()
+        if not admin:
+            admin = MiniAppAdmin(
+                telegram_user_id=telegram_user_id,
+                first_name=user.get("first_name"),
+                last_name=user.get("last_name"),
+                username=user.get("username"),
+                is_active=True,
             )
-        if int(user["id"]) not in allowed_ids:
-            raise HTTPException(status_code=403, detail="Telegram user is not an admin")
+            db.add(admin)
+        else:
+            admin.first_name = user.get("first_name")
+            admin.last_name = user.get("last_name")
+            admin.username = user.get("username")
+            admin.is_active = True
+        await db.commit()
         return user
 
-    configured_key = os.getenv("ADMIN_API_KEY")
-    x_admin_key = request.headers.get("x-admin-key")
-    if configured_key and x_admin_key == configured_key:
-        return {"id": None, "legacy_api_key": True}
-
-    raise HTTPException(status_code=401, detail="Telegram Mini App login required")
+    raise HTTPException(
+        status_code=401,
+        detail="Open this app from Telegram to register and manage RoBiKa.",
+    )
