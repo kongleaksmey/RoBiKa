@@ -15,6 +15,8 @@ export default function TemplateManager({ backendUrl }) {
   const [statusMessage, setStatusMessage] = useState('');
   const [admin, setAdmin] = useState(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [companyName, setCompanyName] = useState('');
+  const [adminEmail, setAdminEmail] = useState('');
 
   const telegramInitData = window.Telegram?.WebApp?.initData || '';
 
@@ -76,6 +78,28 @@ export default function TemplateManager({ backendUrl }) {
     setStatusMessage('');
     const created = await response.json();
     setSheet((current) => ({ ...(current || {}), spreadsheet_id: created.spreadsheet_id, sheet_url: created.sheet_url }));
+  };
+
+  const registerCompany = async (event) => {
+    event.preventDefault();
+    if (!companyName.trim() || !adminEmail.trim()) return;
+    const response = await fetch(`${backendUrl}/api/v1/companies`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(telegramInitData ? { 'X-Telegram-Init-Data': telegramInitData } : {}),
+      },
+      body: JSON.stringify({
+        name: companyName.trim(),
+        admin_email: adminEmail.trim(),
+      }),
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      setStatusMessage(body.detail || 'Could not register company.');
+      return;
+    }
+    setStatusMessage('Company registered. Select the Telegram group, then create or open its spreadsheet.');
   };
 
   const addField = (e) => {
@@ -146,6 +170,24 @@ export default function TemplateManager({ backendUrl }) {
 
   return (
     <div className="space-y-6">
+      <form onSubmit={registerCompany} className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 bg-[#111827] border border-[rgba(148,163,184,0.14)] p-4 rounded-xl">
+        <input
+          value={companyName}
+          onChange={(event) => setCompanyName(event.target.value)}
+          placeholder="Company name"
+          className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs"
+        />
+        <input
+          type="email"
+          value={adminEmail}
+          onChange={(event) => setAdminEmail(event.target.value)}
+          placeholder="Super Admin Google email"
+          className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs"
+        />
+        <button type="submit" className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg">
+          Register Company
+        </button>
+      </form>
       {/* Compact Page Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center bg-[#111827] border border-[rgba(148,163,184,0.14)] p-5 rounded-xl shadow-sm gap-4">
         <div>

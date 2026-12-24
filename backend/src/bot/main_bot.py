@@ -3,8 +3,9 @@ import asyncio
 import gspread
 from datetime import date as dt_date
 from google.oauth2.service_account import Credentials
+from datetime import datetime, time
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
-from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
+from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
 from src.services.parser import parse_report_text
 from src.database import AsyncSessionLocal
 from src.models.group import TelegramGroup
@@ -19,7 +20,11 @@ from src.schemas.report import ReportSubmissionSchema
 from sqlalchemy import select, delete
 
 
-def create_group_spreadsheet(group_name: str, chat_id: int) -> str:
+def create_group_spreadsheet(
+    group_name: str,
+    chat_id: int,
+    admin_email: str | None = None,
+) -> str:
     credentials_file = os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE", "credentials.json")
     if not os.path.exists(credentials_file):
         raise FileNotFoundError(
@@ -34,14 +39,27 @@ def create_group_spreadsheet(group_name: str, chat_id: int) -> str:
         ],
     )
     client = gspread.authorize(credentials)
-    spreadsheet = client.create(f"RoBiKa - {group_name} ({chat_id})")
+    folder_id = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
+    if folder_id:
+        spreadsheet = client.create(
+            f"RoBiKa - {group_name} ({chat_id})",
+            folder_id=folder_id,
+        )
+    else:
+        spreadsheet = client.create(f"RoBiKa - {group_name} ({chat_id})")
 
     admin_emails = [
         email.strip()
         for email in os.getenv("GOOGLE_SHEET_ADMIN_EMAILS", "").split(",")
         if email.strip()
     ]
+    if admin_email:
+        admin_emails.append(admin_email.strip())
+    seen = set()
     for email in admin_emails:
+        if not email or email in seen:
+            continue
+        seen.add(email)
         spreadsheet.share(email, perm="writer", notify=True)
 
     return spreadsheet.id
@@ -77,14 +95,19 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             wb_res = await db.execute(wb_stmt)
             wb = wb_res.scalar_one_or_none()
             if not wb:
+                company = await db.get(Company, group.company_id)
                 spreadsheet_id = await asyncio.to_thread(
                     create_group_spreadsheet,
                     group_name,
                     chat_id,
+                    company.admin_email,
                 )
                 wb = Workbook(
                     group_id=group.id,
+                    company_id=company.id,
                     spreadsheet_id=spreadsheet_id,
+                    spreadsheet_url=f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit",
+                    admin_email=company.admin_email,
                     sheet_name=os.getenv("GOOGLE_SHEET_NAME", "Sheet1"),
                 )
                 db.add(wb)
@@ -186,11 +209,7 @@ async def update_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
     report_id = context.args[0] if context.args else None
     if report_id:
-        context.user_data["pending_update"] = report_id
-        await update.message.reply_text(
-            "✏️ Send the corrected `REPORT` text now. "
-            f"It will replace report `{report_id}`."
-        )
+        await open_report_for_update(update, context, report_id)
         return
 
     async with AsyncSessionLocal() as db:
@@ -199,19 +218,61 @@ async def update_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         reports = []
         if employee:
             reports_result = await db.execute(
-                select(Report).where(Report.employee_id == employee.id).order_by(Report.created_at.desc()).limit(10)
+                select(Report).where(
+                    Report.employee_id == employee.id,
+                    Report.report_date == dt_date.today(),
+                ).order_by(Report.created_at.desc()).limit(10)
             )
             reports = reports_result.scalars().all()
     if not reports:
-        await update.message.reply_text("No reports found.")
+        await update.message.reply_text("No reports available to update. Use /new to create one.")
         return
-    listing = "\n".join(
-        f"{r.report_date} • `{r.id}`" for r in reports
-    )
+    if datetime.now().time() >= time(0, 0):
+        pass
+    cutoff = os.getenv("REPORT_EDIT_CUTOFF", "23:59")
+    hour, minute = (int(value) for value in cutoff.split(":"))
+    if datetime.now().time() >= time(hour, minute):
+        await update.message.reply_text("This report is locked and cannot be updated.")
+        return
+    if len(reports) == 1:
+        await open_report_for_update(update, context, str(reports[0].id))
+        return
+
+    keyboard = []
+    for index, report in enumerate(reports, start=1):
+        submitted = report.created_at.strftime("%I:%M %p") if report.created_at else "--"
+        keyboard.append([InlineKeyboardButton(
+            f"📅 Report #{index:03d} — {submitted}",
+            callback_data=f"update_report:{report.id}",
+        )])
+    keyboard.append([InlineKeyboardButton("❌ Cancel", callback_data="update_cancel")])
     await update.message.reply_text(
-        "✏️ Choose a report to update:\n"
-        f"{listing}\n\n"
-        "Then run `/update <report_id>` and send the corrected REPORT."
+        "📝 **Update Report**\n\n"
+        "You have multiple reports available for editing. Please select a report:",
+        reply_markup=InlineKeyboardMarkup(keyboard),
+        parse_mode="Markdown",
+    )
+
+
+async def open_report_for_update(update: Update, context: ContextTypes.DEFAULT_TYPE, report_id: str):
+    context.user_data["pending_update"] = report_id
+    await update.effective_message.reply_text(
+        "✏️ Opening report for editing.\n"
+        "Send the corrected `REPORT` text now."
+    )
+
+
+async def update_report_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    await query.answer()
+    if query.data == "update_cancel":
+        await query.edit_message_text("❌ Update cancelled.")
+        return
+    report_id = query.data.split(":", 1)[1]
+    context.user_data["pending_update"] = report_id
+    await query.edit_message_text(
+        "✏️ Opening report for editing.\n"
+        "Send the corrected `REPORT` text now."
     )
 
 async def delete_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -259,7 +320,177 @@ async def delete_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         print(f"Error in delete_command: {e}")
         await update.message.reply_text(f"❌ Error deleting report: {str(e)}")
 
+
+async def register_company_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_type = update.effective_chat.type
+    member = await context.bot.get_chat_member(update.effective_chat.id, update.effective_user.id)
+    if chat_type in ("group", "supergroup") and member.status not in ("creator", "administrator"):
+        await update.message.reply_text("Only Telegram group admins can register a company.")
+        return
+
+    text = " ".join(context.args).strip() if context.args else ""
+    if text:
+        parts = [part.strip() for part in text.rsplit("|", 1)]
+        if len(parts) == 2:
+            context.user_data["company_name"] = parts[0]
+            context.user_data["pending_admin_email"] = True
+            await update.message.reply_text(f"Company: {parts[0]}\nEnter the Super Admin Google email:")
+            return
+        context.user_data["pending_company_name"] = True
+        context.user_data["pending_company_text"] = text
+        await update.message.reply_text("Enter the Super Admin Google email:")
+        return
+
+    context.user_data["pending_company_name"] = True
+    await update.message.reply_text("Register your company.\n\nCompany name:")
+
+
+async def create_sheet_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await ensure_company_sheet(update, context)
+
+
+async def sheet_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    async with AsyncSessionLocal() as db:
+        group_result = await db.execute(select(TelegramGroup).where(TelegramGroup.chat_id == chat_id))
+        group = group_result.scalar_one_or_none()
+        workbook = None
+        if group:
+            workbook_result = await db.execute(select(Workbook).where(Workbook.group_id == group.id))
+            workbook = workbook_result.scalar_one_or_none()
+    if workbook:
+        await update.message.reply_text(
+            "📊 Google Spreadsheet:\n"
+            f"https://docs.google.com/spreadsheets/d/{workbook.spreadsheet_id}/edit"
+        )
+    else:
+        await update.message.reply_text("No spreadsheet attached yet. Run /create_sheet.")
+
+
+async def add_manager_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    email = " ".join(context.args).strip()
+    if not email:
+        await update.message.reply_text("Usage: /add_manager manager@example.com")
+        return
+
+    chat_id = update.effective_chat.id
+    async with AsyncSessionLocal() as db:
+        group_result = await db.execute(select(TelegramGroup).where(TelegramGroup.chat_id == chat_id))
+        group = group_result.scalar_one_or_none()
+        workbook = None
+        if group:
+            workbook_result = await db.execute(select(Workbook).where(Workbook.group_id == group.id))
+            workbook = workbook_result.scalar_one_or_none()
+    if not workbook:
+        await update.message.reply_text("No spreadsheet attached yet.")
+        return
+
+    credentials_file = os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE", "credentials.json")
+    credentials = Credentials.from_service_account_file(
+        credentials_file,
+        scopes=["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"],
+    )
+    client = gspread.authorize(credentials)
+    spreadsheet = client.open_by_key(workbook.spreadsheet_id)
+    spreadsheet.share(email, perm="reader", notify=True)
+    await update.message.reply_text(f"Manager access granted to {email}.")
+
+
+async def ensure_company_sheet(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    chat_id = update.effective_chat.id
+    chat_name = update.effective_chat.title or update.effective_user.full_name
+    async with AsyncSessionLocal() as db:
+        group_result = await db.execute(select(TelegramGroup).where(TelegramGroup.chat_id == chat_id))
+        group = group_result.scalar_one_or_none()
+        if not group:
+            await update.message.reply_text("Register the Telegram group by running /start first.")
+            return
+
+        workbook_result = await db.execute(select(Workbook).where(Workbook.group_id == group.id))
+        workbook = workbook_result.scalar_one_or_none()
+        if workbook:
+            await update.message.reply_text(
+                "Spreadsheet already created:\n"
+                f"https://docs.google.com/spreadsheets/d/{workbook.spreadsheet_id}/edit"
+            )
+            return
+
+        company_result = await db.execute(select(Company).where(Company.id == group.company_id))
+        company = company_result.scalar_one()
+        if not company.admin_email:
+            await update.message.reply_text("No Super Admin Google email configured. Run /register_company.")
+            return
+
+        try:
+            spreadsheet_id = await asyncio.to_thread(
+                create_group_spreadsheet,
+                company.name,
+                chat_id,
+                company.admin_email,
+            )
+        except Exception as exc:
+            await update.message.reply_text(f"Spreadsheet creation failed: {exc}")
+            return
+
+        workbook = Workbook(
+            group_id=group.id,
+            company_id=company.id,
+            spreadsheet_id=spreadsheet_id,
+            spreadsheet_url=f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit",
+            admin_email=company.admin_email,
+            sheet_name=os.getenv("GOOGLE_SHEET_NAME", "Sheet1"),
+        )
+        db.add(workbook)
+        await db.commit()
+    await update.message.reply_text(
+        "Spreadsheet created successfully!\n\n"
+        f"Company: {company.name}\n"
+        "Permission: Editor\n"
+        "✓ Admin access granted\n\n"
+        f"📊 https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit"
+    )
+
 async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    pending_company_name = context.user_data.pop("pending_company_name", False)
+    pending_admin_email = context.user_data.pop("pending_admin_email", False)
+    if pending_company_name or pending_admin_email:
+        chat_id = update.effective_chat.id
+        text = (update.message.text or "").strip()
+        if pending_company_name:
+            provided = context.user_data.pop("pending_company_text", None)
+            company_name = provided or text
+            context.user_data["company_name"] = company_name
+            await update.message.reply_text(
+                f"Company: {company_name}\nEnter the Super Admin Google email:"
+            )
+            context.user_data["pending_admin_email"] = True
+            return
+
+        company_name = context.user_data.pop("company_name", None)
+        if not company_name:
+            await update.message.reply_text("Company registration cancelled. Run /register_company again.")
+            return
+        async with AsyncSessionLocal() as db:
+            group_result = await db.execute(select(TelegramGroup).where(TelegramGroup.chat_id == chat_id))
+            group = group_result.scalar_one_or_none()
+            if group:
+                company = await db.get(Company, group.company_id)
+                company.name = company_name
+                company.admin_email = text
+            else:
+                company = Company(name=company_name, admin_email=text)
+                db.add(company)
+                await db.flush()
+            await db.commit()
+        await update.message.reply_text(
+            f"Company registered: {company_name}\n"
+            f"Super Admin email: {text}\n"
+            "Run /create_sheet to create the company spreadsheet."
+        )
+        if group:
+            await ensure_company_sheet(update, context)
+        return
+
     message_text = update.message.text
     if not message_text or not message_text.strip().startswith("REPORT"):
         return
@@ -412,6 +643,11 @@ def create_bot_application():
     application.add_handler(CommandHandler("today", today_status_command))
     application.add_handler(CommandHandler("update", update_command))
     application.add_handler(CommandHandler("delete", delete_command))
+    application.add_handler(CommandHandler("register_company", register_company_command))
+    application.add_handler(CommandHandler("create_sheet", create_sheet_command))
+    application.add_handler(CommandHandler("sheet", sheet_command))
+    application.add_handler(CommandHandler("add_manager", add_manager_command))
+    application.add_handler(CallbackQueryHandler(update_report_callback, pattern=r"^(update_report:|update_cancel)"))
     application.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, start_command))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_report_message))
 

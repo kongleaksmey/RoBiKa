@@ -16,6 +16,7 @@ from src.models.employee import Employee
 from src.models.group import TelegramGroup
 from src.models.template import ReportTemplate, TemplateField
 from src.models.workbook import Workbook
+from src.models.company import Company
 from src.bot.main_bot import create_bot_application, create_group_spreadsheet
 from src.auth import require_telegram_admin
 
@@ -42,11 +43,20 @@ telegram_app = create_bot_application()
 
 @app.on_event("startup")
 async def startup_event():
-    await telegram_app.initialize()
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    if not token:
+        print("Telegram bot startup skipped: TELEGRAM_BOT_TOKEN is not configured")
+        return
+    try:
+        await telegram_app.initialize()
+    except Exception as exc:
+        print(f"Telegram bot startup failed: {exc}")
 
 @app.on_event("shutdown")
 async def shutdown_event():
-    await telegram_app.shutdown()
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "")
+    if token:
+        await telegram_app.shutdown()
 
 class SheetChangeSchema(BaseModel):
     report_uuid: str
@@ -64,6 +74,33 @@ class TemplateFieldSchema(BaseModel):
 class GroupTemplateSchema(BaseModel):
     name: str = "Daily Report"
     fields: List[TemplateFieldSchema] = Field(default_factory=list)
+
+
+class CompanyRegistrationSchema(BaseModel):
+    name: str
+    admin_email: str
+
+
+@app.post("/api/v1/companies")
+async def register_company(
+    payload: CompanyRegistrationSchema,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_telegram_admin),
+):
+    existing_result = await db.execute(select(Company).where(Company.name == payload.name))
+    company = existing_result.scalar_one_or_none()
+    if not company:
+        company = Company(name=payload.name, admin_email=payload.admin_email)
+        db.add(company)
+    else:
+        company.admin_email = payload.admin_email
+    await db.commit()
+    await db.refresh(company)
+    return {
+        "id": str(company.id),
+        "name": company.name,
+        "admin_email": company.admin_email,
+    }
 
 
 @app.get("/api/v1/admin/me")
@@ -167,21 +204,32 @@ async def ensure_group_sheet(
     if workbook:
         return {
             "spreadsheet_id": workbook.spreadsheet_id,
-            "sheet_url": f"https://docs.google.com/spreadsheets/d/{workbook.spreadsheet_id}/edit",
+            "sheet_url": workbook.spreadsheet_url or f"https://docs.google.com/spreadsheets/d/{workbook.spreadsheet_id}/edit",
         }
+
+    company = await db.get(Company, group.company_id)
+    if not company or not company.admin_email:
+        raise HTTPException(
+            status_code=400,
+            detail="Register the company and its Super Admin Google email first.",
+        )
 
     try:
         spreadsheet_id = await asyncio.to_thread(
             create_group_spreadsheet,
             group.group_name,
             chat_id,
+            company.admin_email,
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Could not create Google Sheet: {exc}")
 
     workbook = Workbook(
         group_id=group.id,
+        company_id=company.id,
         spreadsheet_id=spreadsheet_id,
+        spreadsheet_url=f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit",
+        admin_email=company.admin_email,
         sheet_name=os.getenv("GOOGLE_SHEET_NAME", "Sheet1"),
     )
     db.add(workbook)
@@ -232,20 +280,27 @@ async def put_group_template(
     if not group:
         raise HTTPException(status_code=404, detail="Telegram group not found")
 
-    template_result = await db.execute(
-        select(ReportTemplate).where(ReportTemplate.group_id == group.id, ReportTemplate.is_active == True)
+    active_result = await db.execute(
+        select(ReportTemplate).where(
+            ReportTemplate.group_id == group.id,
+            ReportTemplate.is_active == True,
+        )
     )
-    template = template_result.scalars().first()
-    if not template:
-        template = ReportTemplate(company_id=group.company_id, group_id=group.id, name=payload.name)
-        db.add(template)
-        await db.flush()
-    else:
-        template.name = payload.name
-        existing_result = await db.execute(select(TemplateField).where(TemplateField.template_id == template.id))
-        for field in existing_result.scalars().all():
-            await db.delete(field)
-        await db.flush()
+    active_templates = active_result.scalars().all()
+    version = 1
+    for active_template in active_templates:
+        active_template.is_active = False
+        version = max(version, (active_template.version or 1) + 1)
+
+    template = ReportTemplate(
+        company_id=group.company_id,
+        group_id=group.id,
+        name=payload.name,
+        version=version,
+        is_active=True,
+    )
+    db.add(template)
+    await db.flush()
 
     seen = set()
     for field in payload.fields:

@@ -1,5 +1,37 @@
 # RoBiKa — Automated Telegram-Based Employee Daily Reporting & Data Pipeline System
 
+## Repository standard
+
+RoBiKa follows a component-oriented repository layout:
+
+```text
+.
+├── backend/          FastAPI, Telegram bot, SQLAlchemy, Alembic
+├── frontend/         React/Vite Mini App
+├── docs/             Architecture and operations documentation
+├── .github/workflows CI checks
+├── docker-compose.yml
+├── .env.example
+├── VERSION
+└── pyproject.toml
+```
+
+Runtime secrets must be provided through environment variables or a secrets manager, not committed
+to Git. Copy `.env.example` when running the local Compose stack:
+
+```powershell
+Copy-Item .env.example .env
+docker compose up --build
+```
+
+Local services:
+
+| Service | Address |
+|---|---|
+| Frontend | http://localhost:3000 |
+| Backend/API docs | http://localhost:8000/docs |
+| PostgreSQL | localhost:5435 |
+
 **RoBiKa** is a production-grade Data Engineering project designed for Small and Medium Enterprises (SMEs). It bridges the gap between informal Telegram group chat updates and structured, reliable analytical storage in PostgreSQL 17, coupled with real-time cloud synchronization to Google Sheets, controlled bidirectional spreadsheet editing, and automated midnight ETL batch reconciliation.
 
 ---

@@ -8,10 +8,14 @@ class Workbook(Base):
     __tablename__ = "workbooks"
 
     id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()"))
-    group_id = Column(UUID(as_uuid=True), ForeignKey("telegram_groups.id", ondelete="CASCADE"), nullable=False)
+    group_id = Column(UUID(as_uuid=True), ForeignKey("telegram_groups.id", ondelete="CASCADE"), nullable=True)
+    company_id = Column(UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=True)
     spreadsheet_id = Column(String(255), nullable=False)
+    spreadsheet_url = Column(String(500), nullable=True)
+    admin_email = Column(String(255), nullable=True)
     sheet_name = Column(String(100), server_default=text("'Sheet1'"))
     last_synced_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"))
 
     group = relationship("TelegramGroup", back_populates="workbook")
+    company = relationship("Company", back_populates="workbooks")
