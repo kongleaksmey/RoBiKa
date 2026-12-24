@@ -3,6 +3,8 @@ import { Plus, Trash2, Layers, Check, RefreshCw, GripVertical } from 'lucide-rea
 
 export default function TemplateManager({ backendUrl }) {
   const [fields, setFields] = useState([]);
+  const [companies, setCompanies] = useState([]);
+  const [companyId, setCompanyId] = useState('');
   const [groups, setGroups] = useState([]);
   const [chatId, setChatId] = useState('');
   const [sheet, setSheet] = useState(null);
@@ -38,21 +40,43 @@ export default function TemplateManager({ backendUrl }) {
   }, [backendUrl, telegramInitData]);
 
   useEffect(() => {
-    fetch(`${backendUrl}/api/v1/groups`)
+    if (!telegramInitData) return;
+    fetch(`${backendUrl}/api/v1/companies`, {
+      headers: { 'X-Telegram-Init-Data': telegramInitData },
+    })
+      .then((response) => response.ok ? response.json() : [])
+      .then((items) => {
+        setCompanies(items);
+        if (items.length && !companyId) setCompanyId(String(items[0].id));
+      })
+      .catch(() => setCompanies([]));
+  }, [backendUrl, telegramInitData]);
+
+  useEffect(() => {
+    if (!companyId) {
+      setGroups([]);
+      setChatId('');
+      return;
+    }
+    fetch(`${backendUrl}/api/v1/groups?company_id=${encodeURIComponent(companyId)}`, {
+      headers: { 'X-Telegram-Init-Data': telegramInitData },
+    })
       .then((response) => response.ok ? response.json() : [])
       .then((items) => {
         setGroups(items);
-        if (items.length && !chatId) setChatId(String(items[0].chat_id));
+        setChatId(items.length ? String(items[0].chat_id) : '');
       })
       .catch(() => setGroups([]));
-  }, [backendUrl]);
+  }, [backendUrl, companyId, telegramInitData]);
 
   useEffect(() => {
     if (!chatId) return;
     const selected = groups.find((group) => String(group.chat_id) === String(chatId));
     setSheet(selected || null);
     if (!chatId) return;
-    fetch(`${backendUrl}/api/v1/groups/${chatId}/template`)
+    fetch(`${backendUrl}/api/v1/groups/${chatId}/template`, {
+      headers: { 'X-Telegram-Init-Data': telegramInitData },
+    })
       .then((response) => response.ok ? response.json() : null)
       .then((template) => {
         if (!template) return;
@@ -247,6 +271,18 @@ export default function TemplateManager({ backendUrl }) {
           </p>
         </div>
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+          <select
+            value={companyId}
+            onChange={(event) => setCompanyId(event.target.value)}
+            className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs min-w-52"
+          >
+            {!companies.length && <option value="">No companies found</option>}
+            {companies.map((company) => (
+              <option key={company.id} value={company.id}>
+                {company.name}
+              </option>
+            ))}
+          </select>
           <select
             value={chatId}
             onChange={(event) => setChatId(event.target.value)}

@@ -1,9 +1,8 @@
-import os
-import json
 import gspread
-from google.oauth2.service_account import Credentials
+from gspread.utils import rowcol_to_a1
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
+from src.google_auth import get_google_client, GoogleCredentialsError
 from src.models.report import Report, ExportLog
 from src.models.workbook import Workbook
 from src.models.group import TelegramGroup
@@ -12,30 +11,9 @@ from src.models.template import ReportTemplate, TemplateField
 class GoogleSheetsExporter:
     def __init__(self, db: AsyncSession):
         self.db = db
-        self.creds_file = os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE")
-        self.creds_json = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON")
-        self.scopes = [
-            "https://www.googleapis.com/auth/spreadsheets",
-            "https://www.googleapis.com/auth/drive",
-        ]
 
     def _get_client(self):
-        if self.creds_json:
-            creds = Credentials.from_service_account_info(
-                json.loads(self.creds_json),
-                scopes=self.scopes,
-            )
-        elif self.creds_file and os.path.exists(self.creds_file):
-            creds = Credentials.from_service_account_file(
-                self.creds_file,
-                scopes=self.scopes,
-            )
-        else:
-            raise FileNotFoundError(
-                "Set GOOGLE_SERVICE_ACCOUNT_JSON or GOOGLE_SERVICE_ACCOUNT_FILE "
-                "for Google Sheets authentication."
-            )
-        return gspread.authorize(creds)
+        return get_google_client()
 
     def test_spreadsheet(self, spreadsheet_id: str):
         if not spreadsheet_id:
@@ -83,7 +61,13 @@ class GoogleSheetsExporter:
             headers = ["Report UUID", "Report Date", "Employee ID"] + [
                 field.field_key for field in fields
             ]
-            worksheet.update("A1", [headers])
+            existing = worksheet.row_values(1)
+            additions = [header for header in headers if header not in existing]
+            if additions:
+                worksheet.update(
+                    rowcol_to_a1(1, len(existing) + 1),
+                    [additions],
+                )
             return True
         except Exception as e:
             print(f"Error syncing template headers: {e}")

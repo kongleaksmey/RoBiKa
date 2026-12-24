@@ -19,6 +19,7 @@ from src.models.workbook import Workbook
 from src.models.company import Company
 from src.bot.main_bot import create_bot_application
 from src.auth import require_telegram_admin
+from src.google_auth import GoogleCredentialsError
 
 app = FastAPI(
     title="RoBiKa Backend API",
@@ -96,11 +97,36 @@ async def test_spreadsheet(
     try:
         exporter = GoogleSheetsExporter(db)
         result = await asyncio.to_thread(exporter.test_spreadsheet, payload.spreadsheet_id)
+    except GoogleCredentialsError as exc:
+        raise HTTPException(status_code=503, detail=str(exc))
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Could not access spreadsheet: {exc}")
+        message = str(exc)
+        if "403" in message or "permission" in message.lower():
+            detail = "Spreadsheet access denied. Share the spreadsheet with the service account as Editor."
+        elif "404" in message or "not found" in message.lower():
+            detail = "Spreadsheet not found. Verify the Spreadsheet ID."
+        elif "429" in message or "quota" in message.lower():
+            detail = "Google API quota limit reached. Try again later."
+        else:
+            detail = "Google rejected the spreadsheet request."
+        raise HTTPException(status_code=502, detail=detail)
     return {"connection": "ok", **result}
+
+
+@app.get("/api/v1/companies")
+async def list_companies(db: AsyncSession = Depends(get_db), _admin=Depends(require_telegram_admin)):
+    result = await db.execute(select(Company).order_by(Company.name))
+    companies = result.scalars().all()
+    return [
+        {
+            "id": str(company.id),
+            "name": company.name,
+            "admin_email": company.admin_email,
+        }
+        for company in companies
+    ]
 
 
 @app.post("/api/v1/companies")
@@ -204,15 +230,23 @@ async def dashboard(db: AsyncSession = Depends(get_db)):
 
 
 @app.get("/api/v1/groups")
-async def list_groups(db: AsyncSession = Depends(get_db)):
-    result = await db.execute(select(TelegramGroup).order_by(TelegramGroup.group_name))
+async def list_groups(
+    company_id: Optional[str] = None,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_telegram_admin),
+):
+    query = select(TelegramGroup)
+    if company_id:
+        query = query.where(TelegramGroup.company_id == company_id)
+    result = await db.execute(query.order_by(TelegramGroup.group_name))
     groups = result.scalars().all()
     output = []
     for group in groups:
-        workbook_result = await db.execute(select(Workbook).where(Workbook.group_id == group.id))
+        workbook_result = await db.execute(select(Workbook).where(Workbook.company_id == group.company_id))
         workbook = workbook_result.scalar_one_or_none()
         output.append({
             "chat_id": str(group.chat_id),
+            "company_id": str(group.company_id),
             "group_name": group.group_name,
             "spreadsheet_id": workbook.spreadsheet_id if workbook else None,
             "sheet_name": workbook.sheet_name if workbook else None,
@@ -254,7 +288,11 @@ async def ensure_group_sheet(
 
 
 @app.get("/api/v1/groups/{chat_id}/template")
-async def get_group_template(chat_id: int, db: AsyncSession = Depends(get_db)):
+async def get_group_template(
+    chat_id: int,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_telegram_admin),
+):
     group_result = await db.execute(select(TelegramGroup).where(TelegramGroup.chat_id == chat_id))
     group = group_result.scalar_one_or_none()
     if not group:
