@@ -17,7 +17,7 @@ from src.models.group import TelegramGroup
 from src.models.template import ReportTemplate, TemplateField
 from src.models.workbook import Workbook
 from src.models.company import Company
-from src.bot.main_bot import create_bot_application, create_group_spreadsheet
+from src.bot.main_bot import create_bot_application
 from src.auth import require_telegram_admin
 
 app = FastAPI(
@@ -79,6 +79,28 @@ class GroupTemplateSchema(BaseModel):
 class CompanyRegistrationSchema(BaseModel):
     name: str
     admin_email: str
+    spreadsheet_id: str
+    spreadsheet_url: Optional[str] = None
+
+
+class SpreadsheetTestSchema(BaseModel):
+    spreadsheet_id: str
+
+
+@app.post("/api/v1/spreadsheets/test")
+async def test_spreadsheet(
+    payload: SpreadsheetTestSchema,
+    db: AsyncSession = Depends(get_db),
+    _admin=Depends(require_telegram_admin),
+):
+    try:
+        exporter = GoogleSheetsExporter(db)
+        result = await asyncio.to_thread(exporter.test_spreadsheet, payload.spreadsheet_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not access spreadsheet: {exc}")
+    return {"connection": "ok", **result}
 
 
 @app.post("/api/v1/companies")
@@ -92,14 +114,28 @@ async def register_company(
     if not company:
         company = Company(name=payload.name, admin_email=payload.admin_email)
         db.add(company)
+        await db.flush()
     else:
         company.admin_email = payload.admin_email
+    workbook_result = await db.execute(select(Workbook).where(Workbook.company_id == company.id))
+    workbook = workbook_result.scalar_one_or_none()
+    if not workbook:
+        workbook = Workbook(company_id=company.id, spreadsheet_id=payload.spreadsheet_id)
+        db.add(workbook)
+    else:
+        workbook.spreadsheet_id = payload.spreadsheet_id
+    workbook.admin_email = payload.admin_email
+    workbook.spreadsheet_url = payload.spreadsheet_url or (
+        f"https://docs.google.com/spreadsheets/d/{payload.spreadsheet_id}/edit"
+    )
     await db.commit()
     await db.refresh(company)
     return {
         "id": str(company.id),
         "name": company.name,
         "admin_email": company.admin_email,
+        "spreadsheet_id": payload.spreadsheet_id,
+        "spreadsheet_url": workbook.spreadsheet_url,
     }
 
 
@@ -199,44 +235,21 @@ async def ensure_group_sheet(
     if not group:
         raise HTTPException(status_code=404, detail="Telegram group not found")
 
-    workbook_result = await db.execute(select(Workbook).where(Workbook.group_id == group.id))
+    workbook_result = await db.execute(select(Workbook).where(Workbook.company_id == group.company_id))
     workbook = workbook_result.scalar_one_or_none()
-    if workbook:
-        return {
-            "spreadsheet_id": workbook.spreadsheet_id,
-            "sheet_url": workbook.spreadsheet_url or f"https://docs.google.com/spreadsheets/d/{workbook.spreadsheet_id}/edit",
-        }
-
-    company = await db.get(Company, group.company_id)
-    if not company or not company.admin_email:
-        raise HTTPException(
-            status_code=400,
-            detail="Register the company and its Super Admin Google email first.",
-        )
-
+    if not workbook:
+        raise HTTPException(status_code=400, detail="No spreadsheet configured for this company.")
     try:
-        spreadsheet_id = await asyncio.to_thread(
-            create_group_spreadsheet,
-            group.group_name,
-            chat_id,
-            company.admin_email,
-        )
+        exporter = GoogleSheetsExporter(db)
+        result = await asyncio.to_thread(exporter.test_spreadsheet, workbook.spreadsheet_id)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Could not create Google Sheet: {exc}")
-
-    workbook = Workbook(
-        group_id=group.id,
-        company_id=company.id,
-        spreadsheet_id=spreadsheet_id,
-        spreadsheet_url=f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit",
-        admin_email=company.admin_email,
-        sheet_name=os.getenv("GOOGLE_SHEET_NAME", "Sheet1"),
-    )
-    db.add(workbook)
-    await db.commit()
+        raise HTTPException(status_code=502, detail=f"Could not access Google Sheet: {exc}")
     return {
-        "spreadsheet_id": spreadsheet_id,
-        "sheet_url": f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit",
+        "spreadsheet_id": workbook.spreadsheet_id,
+        "sheet_url": workbook.spreadsheet_url or f"https://docs.google.com/spreadsheets/d/{workbook.spreadsheet_id}/edit",
+        "connection": "ok",
+        "title": result["title"],
+        "worksheets": result["worksheets"],
     }
 
 

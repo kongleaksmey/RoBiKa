@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Column, String, DateTime, ForeignKey, text
+from sqlalchemy import Column, String, DateTime, ForeignKey, text, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from src.database import Base
@@ -16,6 +16,10 @@ class Workbook(Base):
     sheet_name = Column(String(100), server_default=text("'Sheet1'"))
     last_synced_at = Column(DateTime(timezone=True), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=text("CURRENT_TIMESTAMP"))
+
+    __table_args__ = (
+        UniqueConstraint("company_id", name="unique_company_workbook"),
+    )
 
     group = relationship("TelegramGroup", back_populates="workbook")
     company = relationship("Company", back_populates="workbooks")

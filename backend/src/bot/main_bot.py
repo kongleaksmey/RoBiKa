@@ -1,8 +1,5 @@
 import os
-import asyncio
-import gspread
 from datetime import date as dt_date
-from google.oauth2.service_account import Credentials
 from datetime import datetime, time
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
@@ -18,51 +15,6 @@ from src.services.validator import ValidationEngine
 from src.services.exporter import GoogleSheetsExporter
 from src.schemas.report import ReportSubmissionSchema
 from sqlalchemy import select, delete
-
-
-def create_group_spreadsheet(
-    group_name: str,
-    chat_id: int,
-    admin_email: str | None = None,
-) -> str:
-    credentials_file = os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE", "credentials.json")
-    if not os.path.exists(credentials_file):
-        raise FileNotFoundError(
-            f"Google service account credentials file not found at {credentials_file}"
-        )
-
-    credentials = Credentials.from_service_account_file(
-        credentials_file,
-        scopes=[
-            "https://www.googleapis.com/auth/spreadsheets",
-            "https://www.googleapis.com/auth/drive",
-        ],
-    )
-    client = gspread.authorize(credentials)
-    folder_id = os.getenv("GOOGLE_DRIVE_FOLDER_ID")
-    if folder_id:
-        spreadsheet = client.create(
-            f"RoBiKa - {group_name} ({chat_id})",
-            folder_id=folder_id,
-        )
-    else:
-        spreadsheet = client.create(f"RoBiKa - {group_name} ({chat_id})")
-
-    admin_emails = [
-        email.strip()
-        for email in os.getenv("GOOGLE_SHEET_ADMIN_EMAILS", "").split(",")
-        if email.strip()
-    ]
-    if admin_email:
-        admin_emails.append(admin_email.strip())
-    seen = set()
-    for email in admin_emails:
-        if not email or email in seen:
-            continue
-        seen.add(email)
-        spreadsheet.share(email, perm="writer", notify=True)
-
-    return spreadsheet.id
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -94,26 +46,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             wb_stmt = select(Workbook).where(Workbook.group_id == group.id)
             wb_res = await db.execute(wb_stmt)
             wb = wb_res.scalar_one_or_none()
-            if not wb:
-                company = await db.get(Company, group.company_id)
-                spreadsheet_id = await asyncio.to_thread(
-                    create_group_spreadsheet,
-                    group_name,
-                    chat_id,
-                    company.admin_email,
-                )
-                wb = Workbook(
-                    group_id=group.id,
-                    company_id=company.id,
-                    spreadsheet_id=spreadsheet_id,
-                    spreadsheet_url=f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit",
-                    admin_email=company.admin_email,
-                    sheet_name=os.getenv("GOOGLE_SHEET_NAME", "Sheet1"),
-                )
-                db.add(wb)
-                await db.commit()
-                await db.refresh(wb)
-            sheet_url = f"https://docs.google.com/spreadsheets/d/{wb.spreadsheet_id}/edit" if wb else "https://docs.google.com/spreadsheets"
+            sheet_url = f"https://docs.google.com/spreadsheets/d/{wb.spreadsheet_id}/edit" if wb else None
 
         webapp_url = os.getenv("MINI_APP_URL", "https://robika.vercel.app")
         keyboard = []
@@ -121,7 +54,7 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if chat_type in ("group", "supergroup"):
             member = await context.bot.get_chat_member(chat_id, update.effective_user.id)
             is_admin = member.status in ("creator", "administrator")
-        if is_admin and wb:
+        if is_admin and sheet_url:
             keyboard.append([InlineKeyboardButton("📊 Open Admin Google Sheet", url=sheet_url)])
         keyboard.append([InlineKeyboardButton("🚀 Open Super Admin Mini App", web_app=WebAppInfo(url=webapp_url))])
         reply_markup = InlineKeyboardMarkup(keyboard)
@@ -364,7 +297,9 @@ async def sheet_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"https://docs.google.com/spreadsheets/d/{workbook.spreadsheet_id}/edit"
         )
     else:
-        await update.message.reply_text("No spreadsheet attached yet. Run /create_sheet.")
+        await update.message.reply_text(
+            "No spreadsheet configured yet. Ask the Super Admin to register an existing spreadsheet."
+        )
 
 
 async def add_manager_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -379,26 +314,23 @@ async def add_manager_command(update: Update, context: ContextTypes.DEFAULT_TYPE
         group = group_result.scalar_one_or_none()
         workbook = None
         if group:
-            workbook_result = await db.execute(select(Workbook).where(Workbook.group_id == group.id))
+            workbook_result = await db.execute(select(Workbook).where(Workbook.company_id == group.company_id))
             workbook = workbook_result.scalar_one_or_none()
-    if not workbook:
-        await update.message.reply_text("No spreadsheet attached yet.")
-        return
-
-    credentials_file = os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE", "credentials.json")
-    credentials = Credentials.from_service_account_file(
-        credentials_file,
-        scopes=["https://www.googleapis.com/auth/spreadsheets", "https://www.googleapis.com/auth/drive"],
-    )
-    client = gspread.authorize(credentials)
-    spreadsheet = client.open_by_key(workbook.spreadsheet_id)
-    spreadsheet.share(email, perm="reader", notify=True)
+        if not workbook:
+            await update.message.reply_text("No spreadsheet configured for this company.")
+            return
+        try:
+            client = GoogleSheetsExporter(db)._get_client()
+            spreadsheet = client.open_by_key(workbook.spreadsheet_id)
+            spreadsheet.share(email, perm="reader", notify=True)
+        except Exception as exc:
+            await update.message.reply_text(f"Could not grant manager access: {exc}")
+            return
     await update.message.reply_text(f"Manager access granted to {email}.")
 
 
 async def ensure_company_sheet(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
-    chat_name = update.effective_chat.title or update.effective_user.full_name
     async with AsyncSessionLocal() as db:
         group_result = await db.execute(select(TelegramGroup).where(TelegramGroup.chat_id == chat_id))
         group = group_result.scalar_one_or_none()
@@ -406,48 +338,20 @@ async def ensure_company_sheet(update: Update, context: ContextTypes.DEFAULT_TYP
             await update.message.reply_text("Register the Telegram group by running /start first.")
             return
 
-        workbook_result = await db.execute(select(Workbook).where(Workbook.group_id == group.id))
+        workbook_result = await db.execute(select(Workbook).where(Workbook.company_id == group.company_id))
         workbook = workbook_result.scalar_one_or_none()
         if workbook:
             await update.message.reply_text(
-                "Spreadsheet already created:\n"
+                "Company spreadsheet configured:\n"
                 f"https://docs.google.com/spreadsheets/d/{workbook.spreadsheet_id}/edit"
             )
             return
 
         company_result = await db.execute(select(Company).where(Company.id == group.company_id))
         company = company_result.scalar_one()
-        if not company.admin_email:
-            await update.message.reply_text("No Super Admin Google email configured. Run /register_company.")
-            return
-
-        try:
-            spreadsheet_id = await asyncio.to_thread(
-                create_group_spreadsheet,
-                company.name,
-                chat_id,
-                company.admin_email,
-            )
-        except Exception as exc:
-            await update.message.reply_text(f"Spreadsheet creation failed: {exc}")
-            return
-
-        workbook = Workbook(
-            group_id=group.id,
-            company_id=company.id,
-            spreadsheet_id=spreadsheet_id,
-            spreadsheet_url=f"https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit",
-            admin_email=company.admin_email,
-            sheet_name=os.getenv("GOOGLE_SHEET_NAME", "Sheet1"),
-        )
-        db.add(workbook)
-        await db.commit()
     await update.message.reply_text(
-        "Spreadsheet created successfully!\n\n"
-        f"Company: {company.name}\n"
-        "Permission: Editor\n"
-        "✓ Admin access granted\n\n"
-        f"📊 https://docs.google.com/spreadsheets/d/{spreadsheet_id}/edit"
+        "No spreadsheet configured for this company yet.\n"
+        "Ask the Super Admin to register the existing Spreadsheet ID in the dashboard."
     )
 
 async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -485,7 +389,7 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
         await update.message.reply_text(
             f"Company registered: {company_name}\n"
             f"Super Admin email: {text}\n"
-            "Run /create_sheet to create the company spreadsheet."
+            "Register the existing Spreadsheet ID in the Mini App."
         )
         if group:
             await ensure_company_sheet(update, context)

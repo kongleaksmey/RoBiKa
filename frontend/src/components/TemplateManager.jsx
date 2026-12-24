@@ -17,6 +17,9 @@ export default function TemplateManager({ backendUrl }) {
   const [authChecked, setAuthChecked] = useState(false);
   const [companyName, setCompanyName] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
+  const [spreadsheetId, setSpreadsheetId] = useState('');
+  const [spreadsheetUrl, setSpreadsheetUrl] = useState('');
+  const [connectionStatus, setConnectionStatus] = useState('');
 
   const telegramInitData = window.Telegram?.WebApp?.initData || '';
 
@@ -72,17 +75,38 @@ export default function TemplateManager({ backendUrl }) {
     });
     if (!response.ok) {
       const body = await response.json().catch(() => ({}));
-      setStatusMessage(body.detail || 'Could not create spreadsheet.');
+      setStatusMessage(body.detail || 'Could not access spreadsheet.');
       return;
     }
-    setStatusMessage('');
     const created = await response.json();
+    setConnectionStatus(`Connected: ${created.title}`);
+    setStatusMessage('');
     setSheet((current) => ({ ...(current || {}), spreadsheet_id: created.spreadsheet_id, sheet_url: created.sheet_url }));
+  };
+
+  const testSpreadsheet = async () => {
+    if (!spreadsheetId.trim()) {
+      setConnectionStatus('Spreadsheet ID is required.');
+      return;
+    }
+    const response = await fetch(`${backendUrl}/api/v1/spreadsheets/test`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(telegramInitData ? { 'X-Telegram-Init-Data': telegramInitData } : {}),
+      },
+      body: JSON.stringify({ spreadsheet_id: spreadsheetId.trim() }),
+    });
+    const body = await response.json().catch(() => ({}));
+    setConnectionStatus(response.ok ? `Connected: ${body.title}` : (body.detail || 'Connection failed.'));
   };
 
   const registerCompany = async (event) => {
     event.preventDefault();
-    if (!companyName.trim() || !adminEmail.trim()) return;
+    if (!companyName.trim() || !adminEmail.trim() || !spreadsheetId.trim()) {
+      setStatusMessage('Company name, admin email, and Spreadsheet ID are required.');
+      return;
+    }
     const response = await fetch(`${backendUrl}/api/v1/companies`, {
       method: 'POST',
       headers: {
@@ -92,6 +116,8 @@ export default function TemplateManager({ backendUrl }) {
       body: JSON.stringify({
         name: companyName.trim(),
         admin_email: adminEmail.trim(),
+        spreadsheet_id: spreadsheetId.trim(),
+        spreadsheet_url: spreadsheetUrl.trim() || undefined,
       }),
     });
     if (!response.ok) {
@@ -99,7 +125,7 @@ export default function TemplateManager({ backendUrl }) {
       setStatusMessage(body.detail || 'Could not register company.');
       return;
     }
-    setStatusMessage('Company registered. Select the Telegram group, then create or open its spreadsheet.');
+    setStatusMessage('Company spreadsheet configuration saved.');
   };
 
   const addField = (e) => {
@@ -170,7 +196,7 @@ export default function TemplateManager({ backendUrl }) {
 
   return (
     <div className="space-y-6">
-      <form onSubmit={registerCompany} className="grid grid-cols-1 sm:grid-cols-[1fr_1fr_auto] gap-2 bg-[#111827] border border-[rgba(148,163,184,0.14)] p-4 rounded-xl">
+      <form onSubmit={registerCompany} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-[1fr_1fr_1fr_1fr_auto] gap-2 bg-[#111827] border border-[rgba(148,163,184,0.14)] p-4 rounded-xl">
         <input
           value={companyName}
           onChange={(event) => setCompanyName(event.target.value)}
@@ -184,9 +210,27 @@ export default function TemplateManager({ backendUrl }) {
           placeholder="Super Admin Google email"
           className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs"
         />
-        <button type="submit" className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg">
-          Register Company
-        </button>
+        <input
+          value={spreadsheetId}
+          onChange={(event) => setSpreadsheetId(event.target.value)}
+          placeholder="Google Spreadsheet ID"
+          className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs"
+        />
+        <input
+          value={spreadsheetUrl}
+          onChange={(event) => setSpreadsheetUrl(event.target.value)}
+          placeholder="Google Spreadsheet URL (optional)"
+          className="bg-slate-900 border border-slate-700 rounded-lg px-3 py-2 text-white text-xs"
+        />
+        <div className="flex gap-2">
+          <button type="button" onClick={testSpreadsheet} className="px-3 py-2 bg-slate-700 hover:bg-slate-600 text-white text-xs font-semibold rounded-lg">
+            Test Connection
+          </button>
+          <button type="submit" className="px-3 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold rounded-lg">
+            Save
+          </button>
+        </div>
+        {connectionStatus && <div className="sm:col-span-2 lg:col-span-5 text-xs text-slate-300">{connectionStatus}</div>}
       </form>
       {/* Compact Page Header */}
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center bg-[#111827] border border-[rgba(148,163,184,0.14)] p-5 rounded-xl shadow-sm gap-4">
@@ -239,7 +283,7 @@ export default function TemplateManager({ backendUrl }) {
             </a>
           ) : (
             <button onClick={ensureSheet} className="px-3 py-2 bg-blue-600 hover:bg-blue-500 text-xs text-white rounded-lg">
-              Create attached spreadsheet
+              Test company spreadsheet
             </button>
           )}
         </div>

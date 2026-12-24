@@ -1,4 +1,5 @@
 import os
+import json
 import gspread
 from google.oauth2.service_account import Credentials
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -11,20 +12,48 @@ from src.models.template import ReportTemplate, TemplateField
 class GoogleSheetsExporter:
     def __init__(self, db: AsyncSession):
         self.db = db
-        self.creds_file = os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE", "credentials.json")
+        self.creds_file = os.getenv("GOOGLE_SERVICE_ACCOUNT_FILE")
+        self.creds_json = os.getenv("GOOGLE_SERVICE_ACCOUNT_JSON")
         self.scopes = [
             "https://www.googleapis.com/auth/spreadsheets",
-            "https://www.googleapis.com/auth/drive"
+            "https://www.googleapis.com/auth/drive",
         ]
 
     def _get_client(self):
-        if not os.path.exists(self.creds_file):
-            raise FileNotFoundError(f"Google service account credentials file not found at {self.creds_file}")
-        creds = Credentials.from_service_account_file(self.creds_file, scopes=self.scopes)
+        if self.creds_json:
+            creds = Credentials.from_service_account_info(
+                json.loads(self.creds_json),
+                scopes=self.scopes,
+            )
+        elif self.creds_file and os.path.exists(self.creds_file):
+            creds = Credentials.from_service_account_file(
+                self.creds_file,
+                scopes=self.scopes,
+            )
+        else:
+            raise FileNotFoundError(
+                "Set GOOGLE_SERVICE_ACCOUNT_JSON or GOOGLE_SERVICE_ACCOUNT_FILE "
+                "for Google Sheets authentication."
+            )
         return gspread.authorize(creds)
 
+    def test_spreadsheet(self, spreadsheet_id: str):
+        if not spreadsheet_id:
+            raise ValueError("Spreadsheet ID is required.")
+        client = self._get_client()
+        spreadsheet = client.open_by_key(spreadsheet_id)
+        return {
+            "title": spreadsheet.title,
+            "worksheets": [worksheet.title for worksheet in spreadsheet.worksheets()],
+        }
+
     async def sync_template_headers(self, group_id) -> bool:
-        workbook_stmt = select(Workbook).where(Workbook.group_id == group_id)
+        group_stmt = select(TelegramGroup).where(TelegramGroup.id == group_id)
+        group_result = await self.db.execute(group_stmt)
+        group = group_result.scalar_one_or_none()
+        if not group:
+            return False
+        workbook_stmt = select(Workbook).where(Workbook.company_id == group.company_id)
         workbook_result = await self.db.execute(workbook_stmt)
         workbook = workbook_result.scalar_one_or_none()
         if not workbook:
@@ -46,7 +75,11 @@ class GoogleSheetsExporter:
         try:
             client = self._get_client()
             spreadsheet = client.open_by_key(workbook.spreadsheet_id)
-            worksheet = spreadsheet.worksheet(workbook.sheet_name)
+            worksheet_name = group.group_name.replace("/", " ").strip()[:100] or "Reports"
+            try:
+                worksheet = spreadsheet.worksheet(worksheet_name)
+            except gspread.exceptions.WorksheetNotFound:
+                worksheet = spreadsheet.add_worksheet(title=worksheet_name, rows=1000, cols=30)
             headers = ["Report UUID", "Report Date", "Employee ID"] + [
                 field.field_key for field in fields
             ]
@@ -65,8 +98,13 @@ class GoogleSheetsExporter:
         if not report:
             return False
 
-        # Fetch Workbook configuration for group
-        wb_stmt = select(Workbook).where(Workbook.group_id == report.group_id)
+        group_stmt = select(TelegramGroup).where(TelegramGroup.id == report.group_id)
+        group_result = await self.db.execute(group_stmt)
+        group = group_result.scalar_one_or_none()
+        if not group:
+            return False
+
+        wb_stmt = select(Workbook).where(Workbook.company_id == group.company_id)
         wb_res = await self.db.execute(wb_stmt)
         workbook_cfg = wb_res.scalar_one_or_none()
 
@@ -81,7 +119,11 @@ class GoogleSheetsExporter:
         try:
             client = self._get_client()
             sh = client.open_by_key(workbook_cfg.spreadsheet_id)
-            worksheet = sh.worksheet(workbook_cfg.sheet_name)
+            worksheet_name = group.group_name.replace("/", " ").strip()[:100] or "Reports"
+            try:
+                worksheet = sh.worksheet(worksheet_name)
+            except gspread.exceptions.WorksheetNotFound:
+                worksheet = sh.add_worksheet(title=worksheet_name, rows=1000, cols=30)
 
             # Dynamic Header Reconciliation (Row 1)
             header_row = worksheet.row_values(1)
