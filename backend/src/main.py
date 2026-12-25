@@ -1,32 +1,30 @@
-import os
 import asyncio
 import logging
-import traceback
-from fastapi import FastAPI, Depends, HTTPException, Header, Request, status
+import os
+from typing import List, Optional
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select
 from pydantic import BaseModel, Field
-from typing import Optional, List
-from telegram import Update
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from src.auth import require_telegram_admin
+from src.bot.main_bot import create_bot_application
 from src.database import get_db
-from src.schemas.report import ReportSubmissionSchema
-from src.services.validator import ValidationEngine
-from src.services.exporter import GoogleSheetsExporter
-from src.models.report import Report, ReportChangeLog, ExportLog
+from src.google_auth import GoogleCredentialsError
+from src.models.company import Company
 from src.models.employee import Employee
 from src.models.group import TelegramGroup
+from src.models.report import ExportLog, Report, ReportChangeLog
 from src.models.template import ReportTemplate, TemplateField
 from src.models.workbook import Workbook
-from src.models.company import Company
-from src.bot.main_bot import create_bot_application
-from src.auth import require_telegram_admin
-from src.google_auth import GoogleCredentialsError
+from src.services.exporter import GoogleSheetsExporter
+from telegram import Update
 
 app = FastAPI(
     title="RoBiKa Backend API",
     description="Automated Telegram Employee Reporting & Data Pipeline",
-    version="1.0.0"
+    version="1.0.0",
 )
 
 logger = logging.getLogger("robika.webhook")
@@ -35,7 +33,9 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=[
         origin.strip()
-        for origin in os.getenv("CORS_ORIGINS", "https://robika.vercel.app,http://localhost:3000").split(",")
+        for origin in os.getenv(
+            "CORS_ORIGINS", "https://robika.vercel.app,http://localhost:3000"
+        ).split(",")
         if origin.strip()
     ],
     allow_credentials=True,
@@ -46,6 +46,7 @@ app.add_middleware(
 # Initialize Telegram Bot Application
 telegram_app = create_bot_application()
 
+
 @app.on_event("startup")
 async def startup_event():
     token = os.getenv("TELEGRAM_BOT_TOKEN", "")
@@ -54,11 +55,13 @@ async def startup_event():
         return
     await telegram_app.initialize()
 
+
 @app.on_event("shutdown")
 async def shutdown_event():
     token = os.getenv("TELEGRAM_BOT_TOKEN", "")
     if token:
         await telegram_app.shutdown()
+
 
 class SheetChangeSchema(BaseModel):
     report_uuid: str
@@ -67,11 +70,13 @@ class SheetChangeSchema(BaseModel):
     new_value: Optional[str] = None
     edited_by: Optional[str] = "Admin"
 
+
 class TemplateFieldSchema(BaseModel):
     field_key: str
     field_label: str
     data_type: str
     is_required: bool = True
+
 
 class GroupTemplateSchema(BaseModel):
     name: str = "Daily Report"
@@ -141,7 +146,10 @@ async def test_spreadsheet(
     except Exception as exc:
         message = str(exc)
         if "403" in message or "permission" in message.lower():
-            detail = "Spreadsheet access denied. Share the spreadsheet with the service account as Editor."
+            detail = (
+                "Spreadsheet access denied. "
+                "Share the spreadsheet with the service account as Editor."
+            )
         elif "404" in message or "not found" in message.lower():
             detail = "Spreadsheet not found. Verify the Spreadsheet ID."
         elif "429" in message or "quota" in message.lower():
@@ -153,7 +161,9 @@ async def test_spreadsheet(
 
 
 @app.get("/api/v1/companies")
-async def list_companies(db: AsyncSession = Depends(get_db), _admin=Depends(require_telegram_admin)):
+async def list_companies(
+    db: AsyncSession = Depends(get_db), _admin=Depends(require_telegram_admin)
+):
     result = await db.execute(select(Company).order_by(Company.name))
     companies = result.scalars().all()
     return [
@@ -219,16 +229,20 @@ async def list_reports(db: AsyncSession = Depends(get_db)):
     reports = result.scalars().all()
     output = []
     for report in reports:
-        employee_result = await db.execute(select(Employee).where(Employee.id == report.employee_id))
+        employee_result = await db.execute(
+            select(Employee).where(Employee.id == report.employee_id)
+        )
         employee = employee_result.scalar_one_or_none()
-        output.append({
-            "id": str(report.id),
-            "report_date": report.report_date.isoformat(),
-            "data": report.data,
-            "status": report.status,
-            "created_at": report.created_at.isoformat() if report.created_at else None,
-            "employee": employee.full_name if employee else None,
-        })
+        output.append(
+            {
+                "id": str(report.id),
+                "report_date": report.report_date.isoformat(),
+                "data": report.data,
+                "status": report.status,
+                "created_at": report.created_at.isoformat() if report.created_at else None,
+                "employee": employee.full_name if employee else None,
+            }
+        )
     return output
 
 
@@ -279,19 +293,24 @@ async def list_groups(
     groups = result.scalars().all()
     output = []
     for group in groups:
-        workbook_result = await db.execute(select(Workbook).where(Workbook.company_id == group.company_id))
+        workbook_result = await db.execute(
+            select(Workbook).where(Workbook.company_id == group.company_id)
+        )
         workbook = workbook_result.scalar_one_or_none()
-        output.append({
-            "chat_id": str(group.chat_id),
-            "company_id": str(group.company_id),
-            "group_name": group.group_name,
-            "spreadsheet_id": workbook.spreadsheet_id if workbook else None,
-            "sheet_name": workbook.sheet_name if workbook else None,
-            "sheet_url": (
-                f"https://docs.google.com/spreadsheets/d/{workbook.spreadsheet_id}/edit"
-                if workbook else None
-            ),
-        })
+        output.append(
+            {
+                "chat_id": str(group.chat_id),
+                "company_id": str(group.company_id),
+                "group_name": group.group_name,
+                "spreadsheet_id": workbook.spreadsheet_id if workbook else None,
+                "sheet_name": workbook.sheet_name if workbook else None,
+                "sheet_url": (
+                    f"https://docs.google.com/spreadsheets/d/{workbook.spreadsheet_id}/edit"
+                    if workbook
+                    else None
+                ),
+            }
+        )
     return output
 
 
@@ -306,7 +325,9 @@ async def ensure_group_sheet(
     if not group:
         raise HTTPException(status_code=404, detail="Telegram group not found")
 
-    workbook_result = await db.execute(select(Workbook).where(Workbook.company_id == group.company_id))
+    workbook_result = await db.execute(
+        select(Workbook).where(Workbook.company_id == group.company_id)
+    )
     workbook = workbook_result.scalar_one_or_none()
     if not workbook:
         raise HTTPException(status_code=400, detail="No spreadsheet configured for this company.")
@@ -317,7 +338,8 @@ async def ensure_group_sheet(
         raise HTTPException(status_code=502, detail=f"Could not access Google Sheet: {exc}")
     return {
         "spreadsheet_id": workbook.spreadsheet_id,
-        "sheet_url": workbook.spreadsheet_url or f"https://docs.google.com/spreadsheets/d/{workbook.spreadsheet_id}/edit",
+        "sheet_url": workbook.spreadsheet_url
+        or f"https://docs.google.com/spreadsheets/d/{workbook.spreadsheet_id}/edit",
         "connection": "ok",
         "title": result["title"],
         "worksheets": result["worksheets"],
@@ -335,7 +357,9 @@ async def get_group_template(
     if not group:
         raise HTTPException(status_code=404, detail="Telegram group not found")
     template_result = await db.execute(
-        select(ReportTemplate).where(ReportTemplate.group_id == group.id, ReportTemplate.is_active == True).order_by(ReportTemplate.created_at.desc())
+        select(ReportTemplate)
+        .where(ReportTemplate.group_id == group.id, ReportTemplate.is_active.is_(True))
+        .order_by(ReportTemplate.created_at.desc())
     )
     templates = template_result.scalars().all()
     if len(templates) > 1:
@@ -346,7 +370,9 @@ async def get_group_template(
     template = templates[0] if templates else None
     if not template:
         return {"name": "Daily Report", "fields": []}
-    fields_result = await db.execute(select(TemplateField).where(TemplateField.template_id == template.id))
+    fields_result = await db.execute(
+        select(TemplateField).where(TemplateField.template_id == template.id)
+    )
     fields = fields_result.scalars().all()
     return {
         "name": template.name,
@@ -377,7 +403,7 @@ async def put_group_template(
     active_result = await db.execute(
         select(ReportTemplate).where(
             ReportTemplate.group_id == group.id,
-            ReportTemplate.is_active == True,
+            ReportTemplate.is_active.is_(True),
         )
     )
     active_templates = active_result.scalars().all()
@@ -402,13 +428,15 @@ async def put_group_template(
         if not key or key in seen:
             continue
         seen.add(key)
-        db.add(TemplateField(
-            template_id=template.id,
-            field_key=key,
-            field_label=field.field_label,
-            data_type=field.data_type.lower(),
-            is_required=field.is_required,
-        ))
+        db.add(
+            TemplateField(
+                template_id=template.id,
+                field_key=key,
+                field_label=field.field_label,
+                data_type=field.data_type.lower(),
+                is_required=field.is_required,
+            )
+        )
     await db.commit()
     exporter = GoogleSheetsExporter(db)
     sheet_header_sync = await exporter.sync_template_headers(group.id)
@@ -416,9 +444,11 @@ async def put_group_template(
     template["sheet_header_sync"] = sheet_header_sync
     return template
 
+
 @app.get("/")
 async def root():
     return {"system": "RoBiKa API", "status": "active", "version": "1.0.0"}
+
 
 @app.post("/api/v1/webhook/telegram")
 async def telegram_webhook(request: Request):
@@ -431,18 +461,19 @@ async def telegram_webhook(request: Request):
         update = Update.de_json(data, telegram_app.bot)
         await telegram_app.process_update(update)
         return {"status": "ok"}
-    except Exception as exc:
+    except Exception:
         logger.exception(
             "Telegram webhook processing failed update_id=%s",
             data.get("update_id") if "data" in locals() and isinstance(data, dict) else None,
         )
         return {"status": "error", "detail": "Telegram update could not be processed"}
 
+
 @app.post("/api/v1/sheets/changes")
 async def receive_sheet_change(
     payload: SheetChangeSchema,
     x_webhook_secret: Optional[str] = Header(None),
-    db: AsyncSession = Depends(get_db)
+    db: AsyncSession = Depends(get_db),
 ):
     report_stmt = select(Report).where(Report.id == payload.report_uuid)
     report_res = await db.execute(report_stmt)
@@ -460,11 +491,14 @@ async def receive_sheet_change(
             new_value=payload.new_value,
             edited_by=payload.edited_by,
             source="GOOGLE_SHEETS",
-            status="REJECTED"
+            status="REJECTED",
         )
         db.add(change_log)
         await db.commit()
-        raise HTTPException(status_code=403, detail=f"Field '{payload.field_name}' is protected against direct edits.")
+        raise HTTPException(
+            status_code=403,
+            detail=f"Field '{payload.field_name}' is protected against direct edits.",
+        )
 
     current_data = dict(report.data or {})
     if payload.field_name in current_data:
@@ -478,15 +512,23 @@ async def receive_sheet_change(
             new_value=payload.new_value,
             edited_by=payload.edited_by,
             source="GOOGLE_SHEETS",
-            status="SUCCESS"
+            status="SUCCESS",
         )
         db.add(change_log)
         await db.commit()
-        return {"status": "success", "message": "Database updated successfully from Google Sheets edit."}
+        return {
+            "status": "success",
+            "message": "Database updated successfully from Google Sheets edit.",
+        }
     else:
-        raise HTTPException(status_code=400, detail=f"Field '{payload.field_name}' does not exist in report payload.")
+        raise HTTPException(
+            status_code=400,
+            detail=f"Field '{payload.field_name}' does not exist in report payload.",
+        )
+
 
 if __name__ == "__main__":
     import uvicorn
+
     port = int(os.getenv("PORT", 8000))
     uvicorn.run("src.main:app", host="0.0.0.0", port=port, reload=True)

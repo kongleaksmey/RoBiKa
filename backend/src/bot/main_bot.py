@@ -1,22 +1,30 @@
-import os
 import logging
+import os
 from datetime import date as dt_date
 from datetime import datetime, time
-from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
-from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, filters, ContextTypes
-from src.services.parser import parse_report_text
+
+from sqlalchemy import select
 from src.database import AsyncSessionLocal
-from src.models.group import TelegramGroup
-from src.models.employee import Employee
 from src.models.company import Company
-from src.models.template import ReportTemplate, TemplateField
-from src.models.report import Report
-from src.models.workbook import Workbook
+from src.models.employee import Employee
 from src.models.export_job import ExportJob
-from src.services.validator import ValidationEngine
-from src.services.exporter import GoogleSheetsExporter
+from src.models.group import TelegramGroup
+from src.models.report import Report
+from src.models.template import ReportTemplate, TemplateField
+from src.models.workbook import Workbook
 from src.schemas.report import ReportSubmissionSchema
-from sqlalchemy import select, delete
+from src.services.exporter import GoogleSheetsExporter
+from src.services.parser import parse_report_text
+from src.services.validator import ValidationEngine
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup, Update, WebAppInfo
+from telegram.ext import (
+    Application,
+    CallbackQueryHandler,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -50,7 +58,9 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             wb_stmt = select(Workbook).where(Workbook.group_id == group.id)
             wb_res = await db.execute(wb_stmt)
             wb = wb_res.scalar_one_or_none()
-            sheet_url = f"https://docs.google.com/spreadsheets/d/{wb.spreadsheet_id}/edit" if wb else None
+            sheet_url = (
+                f"https://docs.google.com/spreadsheets/d/{wb.spreadsheet_id}/edit" if wb else None
+            )
 
         webapp_url = os.getenv("MINI_APP_URL", "https://robika.vercel.app")
         keyboard = []
@@ -60,7 +70,13 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             is_admin = member.status in ("creator", "administrator")
         if is_admin and sheet_url:
             keyboard.append([InlineKeyboardButton("📊 Open Admin Google Sheet", url=sheet_url)])
-        keyboard.append([InlineKeyboardButton("🚀 Open Super Admin Mini App", web_app=WebAppInfo(url=webapp_url))])
+        keyboard.append(
+            [
+                InlineKeyboardButton(
+                    "🚀 Open Super Admin Mini App", web_app=WebAppInfo(url=webapp_url)
+                )
+            ]
+        )
         reply_markup = InlineKeyboardMarkup(keyboard)
 
         await update.message.reply_text(
@@ -69,20 +85,27 @@ async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
             f"Send your daily reports starting with `REPORT` or use `/new` for templates.\n\n"
             f"📎 **Quick Access:**",
             reply_markup=reply_markup,
-            parse_mode="Markdown"
+            parse_mode="Markdown",
         )
     except Exception as e:
         print(f"Error in start_command: {e}")
-        await update.message.reply_text(f"🤖 **RoBiKa Bot Connected!**\n\nWelcome to automated SME reporting.")
+        await update.message.reply_text(
+            "🤖 **RoBiKa Bot Connected!**\n\nWelcome to automated SME reporting."
+        )
+
 
 async def new_report_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     async with AsyncSessionLocal() as db:
-        group_result = await db.execute(select(TelegramGroup).where(TelegramGroup.chat_id == update.effective_chat.id))
+        group_result = await db.execute(
+            select(TelegramGroup).where(TelegramGroup.chat_id == update.effective_chat.id)
+        )
         group = group_result.scalar_one_or_none()
         template = None
         if group:
             template_result = await db.execute(
-                select(ReportTemplate).where(ReportTemplate.group_id == group.id, ReportTemplate.is_active == True)
+                select(ReportTemplate).where(
+                    ReportTemplate.group_id == group.id, ReportTemplate.is_active.is_(True)
+                )
             )
             templates = template_result.scalars().all()
             if len(templates) > 1:
@@ -93,7 +116,9 @@ async def new_report_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
             template = templates[0] if templates else None
         lines = ["REPORT", f"Date: {dt_date.today().isoformat()}"]
         if template:
-            fields_result = await db.execute(select(TemplateField).where(TemplateField.template_id == template.id))
+            fields_result = await db.execute(
+                select(TemplateField).where(TemplateField.template_id == template.id)
+            )
             for field in fields_result.scalars().all():
                 lines.append(f"{field.field_key}: ")
         else:
@@ -102,6 +127,7 @@ async def new_report_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
             f"📝 **{template.name if template else 'RoBiKa Daily Report'} Template**\n\n"
             "Please send:\n\n" + "\n".join(lines)
         )
+
 
 async def today_status_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
@@ -134,22 +160,27 @@ async def today_status_command(update: Update, context: ContextTypes.DEFAULT_TYP
                     group_id=group.id if group else None,
                     telegram_user_id=user_id,
                     full_name=user_name,
-                    username=update.effective_user.username
+                    username=update.effective_user.username,
                 )
                 db.add(emp)
                 await db.commit()
                 await db.refresh(emp)
 
             today_date = dt_date.today()
-            rep_stmt = select(Report).where(Report.employee_id == emp.id, Report.report_date == today_date)
+            rep_stmt = select(Report).where(
+                Report.employee_id == emp.id, Report.report_date == today_date
+            )
             rep_res = await db.execute(rep_stmt)
             rep = rep_res.scalar_one_or_none()
 
-            status_text = f"✅ Submitted for today ({today_date})." if rep else "⚠️ Not submitted yet today."
+            status_text = (
+                f"✅ Submitted for today ({today_date})." if rep else "⚠️ Not submitted yet today."
+            )
             await update.message.reply_text(f"🔍 Employee `{emp.full_name}`\nStatus: {status_text}")
     except Exception as e:
         print(f"Error in today_status_command: {e}")
         await update.message.reply_text(f"⚠️ Status check error: {str(e)}")
+
 
 async def update_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
@@ -159,15 +190,20 @@ async def update_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
 
     async with AsyncSessionLocal() as db:
-        employee_result = await db.execute(select(Employee).where(Employee.telegram_user_id == user_id))
+        employee_result = await db.execute(
+            select(Employee).where(Employee.telegram_user_id == user_id)
+        )
         employee = employee_result.scalar_one_or_none()
         reports = []
         if employee:
             reports_result = await db.execute(
-                select(Report).where(
+                select(Report)
+                .where(
                     Report.employee_id == employee.id,
                     Report.report_date == dt_date.today(),
-                ).order_by(Report.created_at.desc()).limit(10)
+                )
+                .order_by(Report.created_at.desc())
+                .limit(10)
             )
             reports = reports_result.scalars().all()
     if not reports:
@@ -187,10 +223,14 @@ async def update_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     keyboard = []
     for index, report in enumerate(reports, start=1):
         submitted = report.created_at.strftime("%I:%M %p") if report.created_at else "--"
-        keyboard.append([InlineKeyboardButton(
-            f"📅 Report #{index:03d} — {submitted}",
-            callback_data=f"update_report:{report.id}",
-        )])
+        keyboard.append(
+            [
+                InlineKeyboardButton(
+                    f"📅 Report #{index:03d} — {submitted}",
+                    callback_data=f"update_report:{report.id}",
+                )
+            ]
+        )
     keyboard.append([InlineKeyboardButton("❌ Cancel", callback_data="update_cancel")])
     await update.message.reply_text(
         "📝 **Update Report**\n\n"
@@ -200,11 +240,12 @@ async def update_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     )
 
 
-async def open_report_for_update(update: Update, context: ContextTypes.DEFAULT_TYPE, report_id: str):
+async def open_report_for_update(
+    update: Update, context: ContextTypes.DEFAULT_TYPE, report_id: str
+):
     context.user_data["pending_update"] = report_id
     await update.effective_message.reply_text(
-        "✏️ Opening report for editing.\n"
-        "Send the corrected `REPORT` text now."
+        "✏️ Opening report for editing.\nSend the corrected `REPORT` text now."
     )
 
 
@@ -217,9 +258,9 @@ async def update_report_callback(update: Update, context: ContextTypes.DEFAULT_T
     report_id = query.data.split(":", 1)[1]
     context.user_data["pending_update"] = report_id
     await query.edit_message_text(
-        "✏️ Opening report for editing.\n"
-        "Send the corrected `REPORT` text now."
+        "✏️ Opening report for editing.\nSend the corrected `REPORT` text now."
     )
+
 
 async def delete_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user_id = update.effective_user.id
@@ -236,11 +277,16 @@ async def delete_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                 return
 
             if report_id:
-                rep_res = await db.execute(select(Report).where(Report.id == report_id, Report.employee_id == emp.id))
+                rep_res = await db.execute(
+                    select(Report).where(Report.id == report_id, Report.employee_id == emp.id)
+                )
                 rep = rep_res.scalar_one_or_none()
             else:
                 rep_res = await db.execute(
-                    select(Report).where(Report.employee_id == emp.id).order_by(Report.created_at.desc()).limit(10)
+                    select(Report)
+                    .where(Report.employee_id == emp.id)
+                    .order_by(Report.created_at.desc())
+                    .limit(10)
                 )
                 reports = rep_res.scalars().all()
                 if not reports:
@@ -248,9 +294,7 @@ async def delete_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
                     return
                 listing = "\n".join(f"{r.report_date} • `{r.id}`" for r in reports)
                 await update.message.reply_text(
-                    "Choose a report to delete:\n"
-                    f"{listing}\n\n"
-                    "Then run `/delete <report_id>`."
+                    f"Choose a report to delete:\n{listing}\n\nThen run `/delete <report_id>`."
                 )
                 return
 
@@ -280,7 +324,9 @@ async def register_company_command(update: Update, context: ContextTypes.DEFAULT
         if len(parts) == 2:
             context.user_data["company_name"] = parts[0]
             context.user_data["pending_admin_email"] = True
-            await update.message.reply_text(f"Company: {parts[0]}\nEnter the Super Admin Google email:")
+            await update.message.reply_text(
+                f"Company: {parts[0]}\nEnter the Super Admin Google email:"
+            )
             return
         context.user_data["pending_company_name"] = True
         context.user_data["pending_company_text"] = text
@@ -298,11 +344,15 @@ async def create_sheet_command(update: Update, context: ContextTypes.DEFAULT_TYP
 async def sheet_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     async with AsyncSessionLocal() as db:
-        group_result = await db.execute(select(TelegramGroup).where(TelegramGroup.chat_id == chat_id))
+        group_result = await db.execute(
+            select(TelegramGroup).where(TelegramGroup.chat_id == chat_id)
+        )
         group = group_result.scalar_one_or_none()
         workbook = None
         if group:
-            workbook_result = await db.execute(select(Workbook).where(Workbook.group_id == group.id))
+            workbook_result = await db.execute(
+                select(Workbook).where(Workbook.group_id == group.id)
+            )
             workbook = workbook_result.scalar_one_or_none()
     if workbook:
         await update.message.reply_text(
@@ -311,7 +361,8 @@ async def sheet_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
     else:
         await update.message.reply_text(
-            "No spreadsheet configured yet. Ask the Super Admin to register an existing spreadsheet."
+            "No spreadsheet configured yet. "
+            "Ask the Super Admin to register an existing spreadsheet."
         )
 
 
@@ -323,11 +374,15 @@ async def add_manager_command(update: Update, context: ContextTypes.DEFAULT_TYPE
 
     chat_id = update.effective_chat.id
     async with AsyncSessionLocal() as db:
-        group_result = await db.execute(select(TelegramGroup).where(TelegramGroup.chat_id == chat_id))
+        group_result = await db.execute(
+            select(TelegramGroup).where(TelegramGroup.chat_id == chat_id)
+        )
         group = group_result.scalar_one_or_none()
         workbook = None
         if group:
-            workbook_result = await db.execute(select(Workbook).where(Workbook.company_id == group.company_id))
+            workbook_result = await db.execute(
+                select(Workbook).where(Workbook.company_id == group.company_id)
+            )
             workbook = workbook_result.scalar_one_or_none()
         if not workbook:
             await update.message.reply_text("No spreadsheet configured for this company.")
@@ -345,13 +400,17 @@ async def add_manager_command(update: Update, context: ContextTypes.DEFAULT_TYPE
 async def ensure_company_sheet(update: Update, context: ContextTypes.DEFAULT_TYPE):
     chat_id = update.effective_chat.id
     async with AsyncSessionLocal() as db:
-        group_result = await db.execute(select(TelegramGroup).where(TelegramGroup.chat_id == chat_id))
+        group_result = await db.execute(
+            select(TelegramGroup).where(TelegramGroup.chat_id == chat_id)
+        )
         group = group_result.scalar_one_or_none()
         if not group:
             await update.message.reply_text("Register the Telegram group by running /start first.")
             return
 
-        workbook_result = await db.execute(select(Workbook).where(Workbook.company_id == group.company_id))
+        workbook_result = await db.execute(
+            select(Workbook).where(Workbook.company_id == group.company_id)
+        )
         workbook = workbook_result.scalar_one_or_none()
         if workbook:
             await update.message.reply_text(
@@ -361,11 +420,12 @@ async def ensure_company_sheet(update: Update, context: ContextTypes.DEFAULT_TYP
             return
 
         company_result = await db.execute(select(Company).where(Company.id == group.company_id))
-        company = company_result.scalar_one()
+        company_result.scalar_one()
     await update.message.reply_text(
         "No spreadsheet configured for this company yet.\n"
         "Ask the Super Admin to register the existing Spreadsheet ID in the dashboard."
     )
+
 
 async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
     pending_company_name = context.user_data.pop("pending_company_name", False)
@@ -385,10 +445,14 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
 
         company_name = context.user_data.pop("company_name", None)
         if not company_name:
-            await update.message.reply_text("Company registration cancelled. Run /register_company again.")
+            await update.message.reply_text(
+                "Company registration cancelled. Run /register_company again."
+            )
             return
         async with AsyncSessionLocal() as db:
-            group_result = await db.execute(select(TelegramGroup).where(TelegramGroup.chat_id == chat_id))
+            group_result = await db.execute(
+                select(TelegramGroup).where(TelegramGroup.chat_id == chat_id)
+            )
             group = group_result.scalar_one_or_none()
             if group:
                 company = await db.get(Company, group.company_id)
@@ -439,7 +503,11 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
                     await db.commit()
                     await db.refresh(company)
 
-                group = TelegramGroup(company_id=company.id, chat_id=chat_id, group_name=update.effective_chat.title or "Group")
+                group = TelegramGroup(
+                    company_id=company.id,
+                    chat_id=chat_id,
+                    group_name=update.effective_chat.title or "Group",
+                )
                 db.add(group)
                 await db.commit()
                 await db.refresh(group)
@@ -454,29 +522,29 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
                     group_id=group.id,
                     telegram_user_id=user_id,
                     full_name=user_name,
-                    username=update.effective_user.username
+                    username=update.effective_user.username,
                 )
                 db.add(employee)
                 await db.commit()
                 await db.refresh(employee)
 
             tpl_stmt = select(ReportTemplate).where(
-                ReportTemplate.group_id == group.id,
-                ReportTemplate.is_active == True
+                ReportTemplate.group_id == group.id, ReportTemplate.is_active.is_(True)
             )
             tpl_res = await db.execute(tpl_stmt)
             templates = tpl_res.scalars().all()
             template = templates[0] if len(templates) == 1 else None
             if len(templates) > 1:
                 await update.message.reply_text(
-                    "❌ Configuration error: multiple active templates are defined for this Telegram group."
+                    "❌ Configuration error: "
+                    "multiple active templates are defined for this Telegram group."
                 )
                 return
             if not template:
                 tpl_stmt = select(ReportTemplate).where(
                     ReportTemplate.company_id == group.company_id,
-                    ReportTemplate.group_id == None,
-                    ReportTemplate.is_active == True
+                    ReportTemplate.group_id.is_(None),
+                    ReportTemplate.is_active.is_(True),
                 )
                 tpl_res = await db.execute(tpl_stmt)
                 templates = tpl_res.scalars().all()
@@ -488,7 +556,12 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
                     return
 
             if not template:
-                template = ReportTemplate(company_id=group.company_id, group_id=group.id, name="Standard Daily Report", version=1)
+                template = ReportTemplate(
+                    company_id=group.company_id,
+                    group_id=group.id,
+                    name="Standard Daily Report",
+                    version=1,
+                )
                 db.add(template)
                 await db.commit()
                 await db.refresh(template)
@@ -497,13 +570,15 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
                 chat_id=chat_id,
                 telegram_user_id=user_id,
                 report_date=report_date_val,
-                data={key: value for key, value in parsed_data.items() if key != "report_date"}
+                data={key: value for key, value in parsed_data.items() if key != "report_date"},
             )
 
             pending_update = context.user_data.pop("pending_update", None)
             if pending_update:
                 existing_result = await db.execute(
-                    select(Report).where(Report.id == pending_update, Report.employee_id == employee.id)
+                    select(Report).where(
+                        Report.id == pending_update, Report.employee_id == employee.id
+                    )
                 )
                 existing_report = existing_result.scalar_one_or_none()
                 if not existing_report:
@@ -514,7 +589,9 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
                 existing_report.status = "STORED"
                 await db.commit()
                 await db.refresh(existing_report)
-                job_result = await db.execute(select(ExportJob).where(ExportJob.report_id == existing_report.id))
+                job_result = await db.execute(
+                    select(ExportJob).where(ExportJob.report_id == existing_report.id)
+                )
                 export_job = job_result.scalar_one_or_none()
                 if export_job:
                     export_job.status = "PENDING"
@@ -543,7 +620,7 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
                     template_id=template.id,
                     report_date=report_date_val,
                     data=submission.data,
-                    status="STORED"
+                    status="STORED",
                 )
                 db.add(new_report)
                 await db.commit()
@@ -555,7 +632,11 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
 
             exporter = GoogleSheetsExporter(db)
             sync_success = await exporter.sync_report_to_sheet(str(report_obj.id))
-            sync_msg = "✅ Synced to Google Sheet live!" if sync_success else "⚠️ Stored in DB, Google Sheet sync pending."
+            sync_msg = (
+                "✅ Synced to Google Sheet live!"
+                if sync_success
+                else "⚠️ Stored in DB, Google Sheet sync pending."
+            )
 
             summary = "\n".join(f"• {key}: {value}" for key, value in submission.data.items())
             await update.message.reply_text(
@@ -570,7 +651,7 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
 
         except ValueError as ve:
             await update.message.reply_text(f"❌ **Parsing Error:**\n{str(ve)}")
-        except Exception as e:
+        except Exception:
             await db.rollback()
             logger.exception(
                 "Report processing failed chat_id=%s telegram_user_id=%s",
@@ -588,6 +669,7 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
                     chat_id,
                 )
 
+
 def create_bot_application():
     token = os.getenv("TELEGRAM_BOT_TOKEN", "DUMMY_TOKEN")
     application = Application.builder().token(token).build()
@@ -601,7 +683,9 @@ def create_bot_application():
     application.add_handler(CommandHandler("create_sheet", create_sheet_command))
     application.add_handler(CommandHandler("sheet", sheet_command))
     application.add_handler(CommandHandler("add_manager", add_manager_command))
-    application.add_handler(CallbackQueryHandler(update_report_callback, pattern=r"^(update_report:|update_cancel)"))
+    application.add_handler(
+        CallbackQueryHandler(update_report_callback, pattern=r"^(update_report:|update_cancel)")
+    )
     application.add_handler(MessageHandler(filters.StatusUpdate.NEW_CHAT_MEMBERS, start_command))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_report_message))
 

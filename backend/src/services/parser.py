@@ -1,6 +1,7 @@
 from datetime import date
 from decimal import Decimal, InvalidOperation
 
+
 def parse_report_text(message_text: str):
     """
     Parses a standardized text report message line by line.

@@ -1,12 +1,18 @@
-from pydantic import BaseModel, Field
 from datetime import date
-from typing import Dict, Any, Optional
+from typing import Any, Dict, Optional
+
+from pydantic import BaseModel, Field
+
 
 class ReportSubmissionSchema(BaseModel):
     chat_id: int = Field(..., description="Telegram chat ID of the group")
     telegram_user_id: int = Field(..., description="Telegram user ID of the sender")
     report_date: date = Field(..., description="Date of the report (ISO format)")
-    data: Dict[str, Any] = Field(..., description="Dynamic key-value metric payload (e.g. sales, customers, expenses, problems)")
+    data: Dict[str, Any] = Field(
+        ...,
+        description="Dynamic key-value metric payload (e.g. sales, customers, expenses, problems)",
+    )
+
 
 class ReportValidationResult(BaseModel):
     is_valid: bool

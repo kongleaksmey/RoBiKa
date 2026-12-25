@@ -4,7 +4,6 @@ import os
 import gspread
 from google.oauth2.service_account import Credentials
 
-
 GOOGLE_SCOPES = [
     "https://www.googleapis.com/auth/spreadsheets",
     "https://www.googleapis.com/auth/drive",
@@ -52,8 +51,6 @@ def get_google_client():
     except GoogleCredentialsError:
         raise
     except (ValueError, TypeError, KeyError) as exc:
-        raise GoogleCredentialsError(
-            "Google credentials are malformed or incomplete."
-        ) from exc
+        raise GoogleCredentialsError("Google credentials are malformed or incomplete.") from exc
 
     return gspread.authorize(credentials)

@@ -1,12 +1,13 @@
 import gspread
 from gspread.utils import rowcol_to_a1
-from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
-from src.google_auth import get_google_client, GoogleCredentialsError
-from src.models.report import Report, ExportLog
-from src.models.workbook import Workbook
+from sqlalchemy.ext.asyncio import AsyncSession
+from src.google_auth import get_google_client
 from src.models.group import TelegramGroup
+from src.models.report import ExportLog, Report
 from src.models.template import ReportTemplate, TemplateField
+from src.models.workbook import Workbook
+
 
 class GoogleSheetsExporter:
     def __init__(self, db: AsyncSession):
@@ -39,7 +40,7 @@ class GoogleSheetsExporter:
 
         template_stmt = select(ReportTemplate).where(
             ReportTemplate.group_id == group_id,
-            ReportTemplate.is_active == True,
+            ReportTemplate.is_active.is_(True),
         )
         template_result = await self.db.execute(template_stmt)
         templates = template_result.scalars().all()
@@ -114,11 +115,13 @@ class GoogleSheetsExporter:
 
             # Dynamic Header Reconciliation (Row 1)
             header_row = worksheet.row_values(1)
-            expected_headers = ["Report UUID", "Report Date", "Employee ID"] + [f.field_key for f in template_fields]
+            expected_headers = ["Report UUID", "Report Date", "Employee ID"] + [
+                f.field_key for f in template_fields
+            ]
 
             if not header_row or header_row[0] != "Report UUID":
                 # Initialize headers if empty or missing
-                worksheet.update('A1', [expected_headers])
+                worksheet.update("A1", [expected_headers])
                 header_row = expected_headers
             else:
                 # Check for new fields added by admin and auto-append them to header row
@@ -128,14 +131,14 @@ class GoogleSheetsExporter:
                         header_row.append(eh)
                         updated = True
                 if updated:
-                    worksheet.update('A1', [header_row])
+                    worksheet.update("A1", [header_row])
 
             # Construct row data dynamically based on header order
             report_data = report.data or {}
             row_values_map = {
                 "Report UUID": str(report.id),
                 "Report Date": str(report.report_date),
-                "Employee ID": str(report.employee_id)
+                "Employee ID": str(report.employee_id),
             }
             for k, v in report_data.items():
                 row_values_map[k] = v
@@ -156,9 +159,7 @@ class GoogleSheetsExporter:
 
             # Log success
             export_log = ExportLog(
-                report_id=report.id,
-                spreadsheet_id=workbook_cfg.spreadsheet_id,
-                status="SUCCESS"
+                report_id=report.id, spreadsheet_id=workbook_cfg.spreadsheet_id, status="SUCCESS"
             )
             self.db.add(export_log)
             await self.db.commit()
@@ -170,7 +171,7 @@ class GoogleSheetsExporter:
                 report_id=report.id,
                 spreadsheet_id=workbook_cfg.spreadsheet_id,
                 status="FAILED",
-                error_details=str(e)
+                error_details=str(e),
             )
             self.db.add(export_log)
             await self.db.commit()

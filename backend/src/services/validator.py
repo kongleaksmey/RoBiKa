@@ -1,16 +1,17 @@
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal, InvalidOperation
+
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_
-from src.models.group import TelegramGroup
 from src.models.employee import Employee
+from src.models.group import TelegramGroup
 from src.models.template import ReportTemplate, TemplateField
-from src.models.report import Report
 from src.schemas.report import ReportSubmissionSchema, ReportValidationResult
 
 
 def find_unknown_fields(data, field_definitions):
     return sorted(set(data) - set(field_definitions))
+
 
 class ValidationEngine:
     def __init__(self, db: AsyncSession):
@@ -18,7 +19,9 @@ class ValidationEngine:
 
     async def validate_submission(self, payload: ReportSubmissionSchema) -> ReportValidationResult:
         # Tier 4: Group & Template Validation
-        group_stmt = select(TelegramGroup).where(TelegramGroup.chat_id == payload.chat_id, TelegramGroup.is_active == True)
+        group_stmt = select(TelegramGroup).where(
+            TelegramGroup.chat_id == payload.chat_id, TelegramGroup.is_active.is_(True)
+        )
         group_res = await self.db.execute(group_stmt)
         group = group_res.scalar_one_or_none()
 
@@ -26,14 +29,14 @@ class ValidationEngine:
             return ReportValidationResult(
                 is_valid=False,
                 error_code="E007",
-                error_message="Unknown or inactive Telegram group configured in RoBiKa."
+                error_message="Unknown or inactive Telegram group configured in RoBiKa.",
             )
 
         # Employee Validation
         emp_stmt = select(Employee).where(
             Employee.telegram_user_id == payload.telegram_user_id,
             Employee.company_id == group.company_id,
-            Employee.is_active == True
+            Employee.is_active.is_(True),
         )
         emp_res = await self.db.execute(emp_stmt)
         employee = emp_res.scalar_one_or_none()
@@ -42,13 +45,13 @@ class ValidationEngine:
             return ReportValidationResult(
                 is_valid=False,
                 error_code="E005",
-                error_message="Unknown or unregistered employee for this company."
+                error_message="Unknown or unregistered employee for this company.",
             )
 
         # Active Template Validation
         tpl_stmt = select(ReportTemplate).where(
             ReportTemplate.group_id == group.id,
-            ReportTemplate.is_active == True,
+            ReportTemplate.is_active.is_(True),
         )
         tpl_res = await self.db.execute(tpl_stmt)
         templates = tpl_res.scalars().all()
@@ -56,14 +59,15 @@ class ValidationEngine:
             return ReportValidationResult(
                 is_valid=False,
                 error_code="E009",
-                error_message="Configuration error: multiple active templates found for this Telegram group."
+                error_message="Configuration error: "
+                "multiple active templates found for this Telegram group.",
             )
         template = templates[0] if templates else None
         if not template:
             tpl_stmt = select(ReportTemplate).where(
                 ReportTemplate.company_id == group.company_id,
-                ReportTemplate.group_id == None,
-                ReportTemplate.is_active == True,
+                ReportTemplate.group_id.is_(None),
+                ReportTemplate.is_active.is_(True),
             )
             tpl_res = await self.db.execute(tpl_stmt)
             templates = tpl_res.scalars().all()
@@ -71,7 +75,7 @@ class ValidationEngine:
                 return ReportValidationResult(
                     is_valid=False,
                     error_code="E009",
-                    error_message="Configuration error: multiple active company templates found."
+                    error_message="Configuration error: multiple active company templates found.",
                 )
             template = templates[0] if templates else None
 
@@ -79,7 +83,7 @@ class ValidationEngine:
             return ReportValidationResult(
                 is_valid=False,
                 error_code="E001",
-                error_message="No active report template configured for this company."
+                error_message="No active report template configured for this company.",
             )
 
         # Fetch Template Fields
@@ -96,7 +100,8 @@ class ValidationEngine:
                 is_valid=False,
                 error_code="E001",
                 field_name=unknown_fields[0],
-                error_message=f"Invalid report field(s): {names}. These fields are not defined in the active reporting template."
+                error_message=f"Invalid report field(s): {names}. "
+                "These fields are not defined in the active reporting template.",
             )
 
         # Tier 1 & 2: Format & Data Type Validation
@@ -106,7 +111,7 @@ class ValidationEngine:
                     is_valid=False,
                     error_code="E002",
                     field_name=f_key,
-                    error_message=f"Missing required field: {f_def.field_label}"
+                    error_message=f"Missing required field: {f_def.field_label}",
                 )
 
             if f_key in payload.data:
@@ -121,14 +126,14 @@ class ValidationEngine:
                                 is_valid=False,
                                 error_code="E004",
                                 field_name=f_key,
-                                error_message=f"Value for {f_def.field_label} cannot be negative."
+                                error_message=f"Value for {f_def.field_label} cannot be negative.",
                             )
                     except (ValueError, InvalidOperation):
                         return ReportValidationResult(
                             is_valid=False,
                             error_code="E003",
                             field_name=f_key,
-                            error_message=f"Invalid decimal format for {f_def.field_label}."
+                            error_message=f"Invalid decimal format for {f_def.field_label}.",
                         )
                 elif dtype == "integer":
                     try:
@@ -138,14 +143,14 @@ class ValidationEngine:
                                 is_valid=False,
                                 error_code="E004",
                                 field_name=f_key,
-                                error_message=f"Value for {f_def.field_label} cannot be negative."
+                                error_message=f"Value for {f_def.field_label} cannot be negative.",
                             )
                     except (ValueError, TypeError):
                         return ReportValidationResult(
                             is_valid=False,
                             error_code="E003",
                             field_name=f_key,
-                            error_message=f"Invalid integer format for {f_def.field_label}."
+                            error_message=f"Invalid integer format for {f_def.field_label}.",
                         )
                 elif dtype == "date":
                     if isinstance(val, str):
@@ -156,7 +161,7 @@ class ValidationEngine:
                                 is_valid=False,
                                 error_code="E003",
                                 field_name=f_key,
-                                error_message=f"Invalid ISO date format for {f_def.field_label}."
+                                error_message=f"Invalid ISO date format for {f_def.field_label}.",
                             )
 
         return ReportValidationResult(is_valid=True)

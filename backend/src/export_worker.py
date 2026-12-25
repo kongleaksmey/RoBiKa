@@ -3,7 +3,6 @@ import os
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select
-
 from src.database import AsyncSessionLocal
 from src.models.export_job import ExportJob
 from src.services.exporter import GoogleSheetsExporter

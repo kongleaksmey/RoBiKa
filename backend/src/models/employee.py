@@ -1,15 +1,26 @@
 import uuid
-from sqlalchemy import Column, String, BigInteger, Boolean, DateTime, ForeignKey, text
+
+from sqlalchemy import BigInteger, Boolean, Column, DateTime, ForeignKey, String, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import relationship
 from src.database import Base
 
+
 class Employee(Base):
     __tablename__ = "employees"
 
-    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, server_default=text("gen_random_uuid()"))
-    company_id = Column(UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False)
-    group_id = Column(UUID(as_uuid=True), ForeignKey("telegram_groups.id", ondelete="SET NULL"), nullable=True)
+    id = Column(
+        UUID(as_uuid=True),
+        primary_key=True,
+        default=uuid.uuid4,
+        server_default=text("gen_random_uuid()"),
+    )
+    company_id = Column(
+        UUID(as_uuid=True), ForeignKey("companies.id", ondelete="CASCADE"), nullable=False
+    )
+    group_id = Column(
+        UUID(as_uuid=True), ForeignKey("telegram_groups.id", ondelete="SET NULL"), nullable=True
+    )
     telegram_user_id = Column(BigInteger, unique=True, nullable=False)
     username = Column(String(100), nullable=True)
     full_name = Column(String(255), nullable=False)

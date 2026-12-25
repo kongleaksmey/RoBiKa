@@ -1,5 +1,4 @@
 import pytest
-
 from src.google_auth import GoogleCredentialsError, get_google_client
 
 
