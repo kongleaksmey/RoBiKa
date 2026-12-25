@@ -11,7 +11,7 @@ from src.database import get_db
 from src.schemas.report import ReportSubmissionSchema
 from src.services.validator import ValidationEngine
 from src.services.exporter import GoogleSheetsExporter
-from src.models.report import Report, ReportChangeLog
+from src.models.report import Report, ReportChangeLog, ExportLog
 from src.models.employee import Employee
 from src.models.group import TelegramGroup
 from src.models.template import ReportTemplate, TemplateField
@@ -86,6 +86,42 @@ class CompanyRegistrationSchema(BaseModel):
 
 class SpreadsheetTestSchema(BaseModel):
     spreadsheet_id: str
+
+
+class ExportRetrySchema(BaseModel):
+    max_attempts: int = 5
+
+
+@app.post("/api/v1/exports/retry")
+async def retry_failed_exports(
+    payload: ExportRetrySchema,
+    db: AsyncSession = Depends(get_db),
+):
+    failed_result = await db.execute(
+        select(ExportLog).where(ExportLog.status == "FAILED").order_by(ExportLog.exported_at.desc())
+    )
+    logs = failed_result.scalars().all()
+    retried = 0
+    succeeded = 0
+    failed = 0
+    for log in logs:
+        attempts = log.retry_count or 0
+        if attempts >= payload.max_attempts:
+            continue
+        log.retry_count = attempts + 1
+        await db.commit()
+        exporter = GoogleSheetsExporter(db)
+        success = await exporter.sync_report_to_sheet(str(log.report_id))
+        retried += 1
+        if success:
+            succeeded += 1
+        else:
+            failed += 1
+    return {
+        "retried": retried,
+        "succeeded": succeeded,
+        "failed": failed,
+    }
 
 
 @app.post("/api/v1/spreadsheets/test")

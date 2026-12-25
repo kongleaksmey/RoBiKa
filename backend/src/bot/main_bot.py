@@ -11,6 +11,7 @@ from src.models.company import Company
 from src.models.template import ReportTemplate, TemplateField
 from src.models.report import Report
 from src.models.workbook import Workbook
+from src.models.export_job import ExportJob
 from src.services.validator import ValidationEngine
 from src.services.exporter import GoogleSheetsExporter
 from src.schemas.report import ReportSubmissionSchema
@@ -488,6 +489,14 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
                 existing_report.status = "STORED"
                 await db.commit()
                 await db.refresh(existing_report)
+                job_result = await db.execute(select(ExportJob).where(ExportJob.report_id == existing_report.id))
+                export_job = job_result.scalar_one_or_none()
+                if export_job:
+                    export_job.status = "PENDING"
+                    export_job.error_details = None
+                else:
+                    db.add(ExportJob(report_id=existing_report.id))
+                await db.commit()
                 report_obj = existing_report
                 action_title = "REPORT UPDATED"
             else:
@@ -514,6 +523,8 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
                 db.add(new_report)
                 await db.commit()
                 await db.refresh(new_report)
+                db.add(ExportJob(report_id=new_report.id))
+                await db.commit()
                 report_obj = new_report
                 action_title = "REPORT RECORDED & SYNCED"
 
