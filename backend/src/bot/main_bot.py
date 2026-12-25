@@ -577,10 +577,16 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
                 chat_id,
                 user_id,
             )
-            await update.message.reply_text(
-                "❌ We could not process this report due to a system error. "
-                "Please try again. If it continues, contact an administrator."
-            )
+            try:
+                await update.message.reply_text(
+                    "❌ We could not process this report due to a system error. "
+                    "Please try again. If it continues, contact an administrator."
+                )
+            except Exception:
+                logger.exception(
+                    "Failed to send Telegram error response chat_id=%s",
+                    chat_id,
+                )
 
 def create_bot_application():
     token = os.getenv("TELEGRAM_BOT_TOKEN", "DUMMY_TOKEN")

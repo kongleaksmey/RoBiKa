@@ -1,5 +1,7 @@
 import os
 import asyncio
+import logging
+import traceback
 from fastapi import FastAPI, Depends, HTTPException, Header, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,6 +29,8 @@ app = FastAPI(
     version="1.0.0"
 )
 
+logger = logging.getLogger("robika.webhook")
+
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -48,10 +52,7 @@ async def startup_event():
     if not token:
         print("Telegram bot startup skipped: TELEGRAM_BOT_TOKEN is not configured")
         return
-    try:
-        await telegram_app.initialize()
-    except Exception as exc:
-        print(f"Telegram bot startup failed: {exc}")
+    await telegram_app.initialize()
 
 @app.on_event("shutdown")
 async def shutdown_event():
@@ -426,12 +427,16 @@ async def telegram_webhook(request: Request):
     """
     try:
         data = await request.json()
+        await telegram_app.initialize()
         update = Update.de_json(data, telegram_app.bot)
         await telegram_app.process_update(update)
         return {"status": "ok"}
-    except Exception as e:
-        print(f"Error processing webhook update: {e}")
-        return {"status": "error", "detail": str(e)}
+    except Exception as exc:
+        logger.exception(
+            "Telegram webhook processing failed update_id=%s",
+            data.get("update_id") if "data" in locals() and isinstance(data, dict) else None,
+        )
+        return {"status": "error", "detail": "Telegram update could not be processed"}
 
 @app.post("/api/v1/sheets/changes")
 async def receive_sheet_change(
