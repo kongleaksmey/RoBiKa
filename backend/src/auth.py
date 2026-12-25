@@ -29,9 +29,7 @@ def validate_telegram_init_data(init_data: str) -> dict:
         raise HTTPException(status_code=401, detail="Telegram initData hash is missing")
 
     data_check_string = "\n".join(
-        f"{key}={value}"
-        for key, value in sorted(supplied.items())
-        if key != "hash"
+        f"{key}={value}" for key, value in sorted(supplied.items()) if key != "hash"
     )
     secret_key = hmac.new(
         b"WebAppData",

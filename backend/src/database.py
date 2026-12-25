@@ -1,13 +1,13 @@
 import os
-from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker, AsyncAttrs
-from sqlalchemy.orm import DeclarativeBase
+
 from dotenv import load_dotenv
+from sqlalchemy.ext.asyncio import AsyncAttrs, async_sessionmaker, create_async_engine
+from sqlalchemy.orm import DeclarativeBase
 
 load_dotenv()
 
 DATABASE_URL = os.getenv(
-    "DATABASE_URL",
-    "postgresql+asyncpg://postgres:postgres@localhost:5435/robika_db"
+    "DATABASE_URL", "postgresql+asyncpg://postgres:postgres@localhost:5435/robika_db"
 )
 
 # Railway and some cloud providers provide 'postgresql://', but asyncpg requires 'postgresql+asyncpg://'
@@ -17,14 +17,13 @@ if DATABASE_URL and DATABASE_URL.startswith("postgresql://"):
 engine = create_async_engine(DATABASE_URL, echo=True, future=True)
 
 AsyncSessionLocal = async_sessionmaker(
-    engine,
-    expire_on_commit=False,
-    autocommit=False,
-    autoflush=False
+    engine, expire_on_commit=False, autocommit=False, autoflush=False
 )
+
 
 class Base(AsyncAttrs, DeclarativeBase):
     pass
+
 
 async def get_db():
     async with AsyncSessionLocal() as session:

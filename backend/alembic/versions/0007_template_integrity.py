@@ -15,36 +15,26 @@ depends_on = None
 
 
 def upgrade() -> None:
+    # Keep the newest active template per group (or per company for templates
+    # without a group) and deactivate the rest. No rows are deleted, so reports
+    # that point at an older template keep it.
     op.execute(
         """
-        DO $$
-        BEGIN
-            IF EXISTS (
-                SELECT group_id
+        UPDATE report_templates
+        SET is_active = FALSE
+        WHERE id IN (
+            SELECT id
+            FROM (
+                SELECT id, ROW_NUMBER() OVER (
+                    PARTITION BY group_id,
+                                 CASE WHEN group_id IS NULL THEN company_id END
+                    ORDER BY created_at DESC NULLS LAST, id DESC
+                ) AS position
                 FROM report_templates
-                WHERE is_active = TRUE AND group_id IS NOT NULL
-                GROUP BY group_id
-                HAVING COUNT(*) > 1
-            ) THEN
-                RAISE EXCEPTION 'Duplicate active templates exist for one or more Telegram groups';
-            END IF;
-        END $$;
-        """
-    )
-    op.execute(
-        """
-        DO $$
-        BEGIN
-            IF EXISTS (
-                SELECT company_id
-                FROM report_templates
-                WHERE is_active = TRUE AND group_id IS NULL
-                GROUP BY company_id
-                HAVING COUNT(*) > 1
-            ) THEN
-                RAISE EXCEPTION 'Duplicate active company templates exist';
-            END IF;
-        END $$;
+                WHERE is_active = TRUE
+            ) AS ranked
+            WHERE position > 1
+        )
         """
     )
     op.execute(
