@@ -1,4 +1,5 @@
 import os
+import logging
 from datetime import date as dt_date
 from datetime import datetime, time
 from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
@@ -16,6 +17,8 @@ from src.services.validator import ValidationEngine
 from src.services.exporter import GoogleSheetsExporter
 from src.schemas.report import ReportSubmissionSchema
 from sqlalchemy import select, delete
+
+logger = logging.getLogger(__name__)
 
 
 async def start_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -81,7 +84,13 @@ async def new_report_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
             template_result = await db.execute(
                 select(ReportTemplate).where(ReportTemplate.group_id == group.id, ReportTemplate.is_active == True)
             )
-            template = template_result.scalars().first()
+            templates = template_result.scalars().all()
+            if len(templates) > 1:
+                await update.message.reply_text(
+                    "❌ Configuration error: multiple active templates are defined for this group."
+                )
+                return
+            template = templates[0] if templates else None
         lines = ["REPORT", f"Date: {dt_date.today().isoformat()}"]
         if template:
             fields_result = await db.execute(select(TemplateField).where(TemplateField.template_id == template.id))
@@ -112,7 +121,10 @@ async def today_status_command(update: Update, context: ContextTypes.DEFAULT_TYP
                 company = comp_res.scalar_one()
                 company_id = company.id
 
-            emp_stmt = select(Employee).where(Employee.telegram_user_id == user_id)
+            emp_stmt = select(Employee).where(
+                Employee.telegram_user_id == user_id,
+                Employee.company_id == group.company_id,
+            )
             emp_res = await db.execute(emp_stmt.limit(1))
             emp = emp_res.scalar_one_or_none()
 
@@ -453,14 +465,27 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
                 ReportTemplate.is_active == True
             )
             tpl_res = await db.execute(tpl_stmt)
-            template = tpl_res.scalar_one_or_none()
+            templates = tpl_res.scalars().all()
+            template = templates[0] if len(templates) == 1 else None
+            if len(templates) > 1:
+                await update.message.reply_text(
+                    "❌ Configuration error: multiple active templates are defined for this Telegram group."
+                )
+                return
             if not template:
                 tpl_stmt = select(ReportTemplate).where(
                     ReportTemplate.company_id == group.company_id,
+                    ReportTemplate.group_id == None,
                     ReportTemplate.is_active == True
                 )
                 tpl_res = await db.execute(tpl_stmt)
-                template = tpl_res.scalar_one_or_none()
+                templates = tpl_res.scalars().all()
+                template = templates[0] if len(templates) == 1 else None
+                if len(templates) > 1:
+                    await update.message.reply_text(
+                        "❌ Configuration error: multiple active company templates are defined."
+                    )
+                    return
 
             if not template:
                 template = ReportTemplate(company_id=group.company_id, group_id=group.id, name="Standard Daily Report", version=1)
@@ -546,8 +571,16 @@ async def handle_report_message(update: Update, context: ContextTypes.DEFAULT_TY
         except ValueError as ve:
             await update.message.reply_text(f"❌ **Parsing Error:**\n{str(ve)}")
         except Exception as e:
-            print(f"Error handling report message: {e}")
-            await update.message.reply_text(f"❌ **System Error:** Could not process report. ({str(e)})")
+            await db.rollback()
+            logger.exception(
+                "Report processing failed chat_id=%s telegram_user_id=%s",
+                chat_id,
+                user_id,
+            )
+            await update.message.reply_text(
+                "❌ We could not process this report due to a system error. "
+                "Please try again. If it continues, contact an administrator."
+            )
 
 def create_bot_application():
     token = os.getenv("TELEGRAM_BOT_TOKEN", "DUMMY_TOKEN")

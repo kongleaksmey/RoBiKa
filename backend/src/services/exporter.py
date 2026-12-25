@@ -42,7 +42,10 @@ class GoogleSheetsExporter:
             ReportTemplate.is_active == True,
         )
         template_result = await self.db.execute(template_stmt)
-        template = template_result.scalars().first()
+        templates = template_result.scalars().all()
+        if len(templates) != 1:
+            return False
+        template = templates[0]
         if not template:
             return False
 

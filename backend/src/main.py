@@ -336,7 +336,13 @@ async def get_group_template(
     template_result = await db.execute(
         select(ReportTemplate).where(ReportTemplate.group_id == group.id, ReportTemplate.is_active == True).order_by(ReportTemplate.created_at.desc())
     )
-    template = template_result.scalars().first()
+    templates = template_result.scalars().all()
+    if len(templates) > 1:
+        raise HTTPException(
+            status_code=409,
+            detail="Configuration error: multiple active templates exist for this Telegram group.",
+        )
+    template = templates[0] if templates else None
     if not template:
         return {"name": "Daily Report", "fields": []}
     fields_result = await db.execute(select(TemplateField).where(TemplateField.template_id == template.id))

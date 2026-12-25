@@ -1,5 +1,5 @@
 import uuid
-from sqlalchemy import Column, String, Integer, Boolean, DateTime, ForeignKey, text
+from sqlalchemy import Column, String, Integer, Boolean, DateTime, ForeignKey, text, Index, UniqueConstraint
 from sqlalchemy.dialects.postgresql import UUID, JSONB
 from sqlalchemy.orm import relationship
 from src.database import Base
@@ -20,6 +20,21 @@ class ReportTemplate(Base):
     fields = relationship("TemplateField", back_populates="template", cascade="all, delete-orphan")
     reports = relationship("Report", back_populates="template", cascade="all, delete-orphan")
 
+    __table_args__ = (
+        Index(
+            "uq_active_template_per_group",
+            "group_id",
+            unique=True,
+            postgresql_where=text("is_active = TRUE AND group_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_active_company_template",
+            "company_id",
+            unique=True,
+            postgresql_where=text("is_active = TRUE AND group_id IS NULL"),
+        ),
+    )
+
 class TemplateField(Base):
     __tablename__ = "template_fields"
 
@@ -30,5 +45,9 @@ class TemplateField(Base):
     data_type = Column(String(50), nullable=False) # decimal, integer, date, text
     is_required = Column(Boolean, server_default=text("TRUE"))
     validation_rules = Column(JSONB, server_default=text("'{}'::jsonb"))
+
+    __table_args__ = (
+        UniqueConstraint("template_id", "field_key", name="uq_template_field_key"),
+    )
 
     template = relationship("ReportTemplate", back_populates="fields")

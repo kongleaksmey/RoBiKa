@@ -3,6 +3,7 @@ from datetime import date
 import pytest
 
 from src.services.parser import parse_report_text
+from src.services.validator import find_unknown_fields
 
 
 def test_parse_report_text():
@@ -30,3 +31,7 @@ def test_parse_report_text_requires_identifier():
 def test_parse_report_text_requires_fields():
     with pytest.raises(ValueError, match="E002"):
         parse_report_text("REPORT\nSales: 250")
+
+
+def test_unknown_report_field():
+    assert find_unknown_fields({"asd": 23}, {"sales", "customers"}) == ["asd"]

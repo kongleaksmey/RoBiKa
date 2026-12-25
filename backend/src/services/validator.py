@@ -8,6 +8,10 @@ from src.models.template import ReportTemplate, TemplateField
 from src.models.report import Report
 from src.schemas.report import ReportSubmissionSchema, ReportValidationResult
 
+
+def find_unknown_fields(data, field_definitions):
+    return sorted(set(data) - set(field_definitions))
+
 class ValidationEngine:
     def __init__(self, db: AsyncSession):
         self.db = db
@@ -43,11 +47,33 @@ class ValidationEngine:
 
         # Active Template Validation
         tpl_stmt = select(ReportTemplate).where(
-            ReportTemplate.company_id == group.company_id,
-            ReportTemplate.is_active == True
+            ReportTemplate.group_id == group.id,
+            ReportTemplate.is_active == True,
         )
         tpl_res = await self.db.execute(tpl_stmt)
-        template = tpl_res.scalar_one_or_none()
+        templates = tpl_res.scalars().all()
+        if len(templates) > 1:
+            return ReportValidationResult(
+                is_valid=False,
+                error_code="E009",
+                error_message="Configuration error: multiple active templates found for this Telegram group."
+            )
+        template = templates[0] if templates else None
+        if not template:
+            tpl_stmt = select(ReportTemplate).where(
+                ReportTemplate.company_id == group.company_id,
+                ReportTemplate.group_id == None,
+                ReportTemplate.is_active == True,
+            )
+            tpl_res = await self.db.execute(tpl_stmt)
+            templates = tpl_res.scalars().all()
+            if len(templates) > 1:
+                return ReportValidationResult(
+                    is_valid=False,
+                    error_code="E009",
+                    error_message="Configuration error: multiple active company templates found."
+                )
+            template = templates[0] if templates else None
 
         if not template:
             return ReportValidationResult(
@@ -62,6 +88,16 @@ class ValidationEngine:
         template_fields = fields_res.scalars().all()
 
         field_definitions = {f.field_key: f for f in template_fields}
+
+        unknown_fields = find_unknown_fields(payload.data, field_definitions)
+        if unknown_fields:
+            names = ", ".join(unknown_fields)
+            return ReportValidationResult(
+                is_valid=False,
+                error_code="E001",
+                field_name=unknown_fields[0],
+                error_message=f"Invalid report field(s): {names}. These fields are not defined in the active reporting template."
+            )
 
         # Tier 1 & 2: Format & Data Type Validation
         for f_key, f_def in field_definitions.items():
